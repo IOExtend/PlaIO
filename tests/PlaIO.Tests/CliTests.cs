@@ -218,6 +218,69 @@ public sealed class CliTests : IDisposable
         Assert.Contains("coverOffset: 0x4", output);
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(236)]
+    public void CoverWritesOnlyTheOriginalPng(int nameLength)
+    {
+        var png = Synthetic.SimplePng();
+        var bytes = Synthetic.Bimx(png, [1, 2, 3]);
+        string input = Write("project.bimx", bytes);
+        string output = Path.Combine(_folder, new string('a', nameLength) + ".png");
+        var (code, _, err) = Run("cover", input, output);
+        Assert.Equal(0, code);
+        Assert.Empty(err);
+        Assert.Equal(png, File.ReadAllBytes(output));
+        Assert.Equal(bytes, File.ReadAllBytes(input));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void CoverRequiresExactlyTwoPaths()
+    {
+        string input = Write("project.bimx", Synthetic.Bimx(Synthetic.SimplePng(), []));
+        string output = Path.Combine(_folder, "cover.png");
+        Assert.Equal(1, Run("cover", input).Code);
+        Assert.Equal(1, Run("cover", input, "").Code);
+        Assert.Equal(1, Run("cover", input, output, "extra").Code);
+        Assert.Equal(1, Run("cover", input, "--out", output).Code);
+        Assert.False(File.Exists(output));
+        Assert.Contains("plaio cover <file.bimx> <output.png>", Run("--help").Out);
+    }
+
+    [Fact]
+    public void CoverRejectsWrongKindAndMissingInput()
+    {
+        string target = Path.Combine(_folder, "cover.png");
+        Assert.Equal(2, Run("cover", Write("project.pln", SampleFdb()), target).Code);
+        Assert.Equal(2, Run("cover", Path.Combine(_folder, "missing.bimx"), target).Code);
+        Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public void CoverNeverReplacesAnExistingFile()
+    {
+        var bytes = Synthetic.Bimx(Synthetic.SimplePng(), []);
+        string input = Write("project.bimx", bytes);
+        string output = Write("cover.png", "keep"u8.ToArray());
+        Assert.Equal(2, Run("cover", input, output).Code);
+        Assert.Equal(2, Run("cover", input, input).Code);
+        Assert.Equal("keep"u8.ToArray(), File.ReadAllBytes(output));
+        Assert.Equal(bytes, File.ReadAllBytes(input));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void CoverWriteFailureLeavesNoTemporaryFile()
+    {
+        string input = Write("project.bimx", Synthetic.Bimx(Synthetic.SimplePng(), []));
+        string target = Directory.CreateDirectory(Path.Combine(_folder, "taken")).FullName;
+        Assert.Equal(2, Run("cover", input, target).Code);
+        Assert.Equal(2, Run("cover", input, Path.Combine(_folder, "missing", "cover.png")).Code);
+        Assert.True(Directory.Exists(target));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
     [Fact]
     public void BlocksListsEveryBlock()
     {

@@ -44,7 +44,7 @@ dotnet add package PlaIO
 ```
 
 The library targets .NET 8 and .NET 10. It uses managed code without native dependencies, package dependencies or
-Windows-only APIs and supports Windows, Linux and macOS. Tests currently run on Windows.
+Windows-only APIs and supports Windows, Linux and macOS. CI builds and runs the test suite on all three systems.
 
 ## Command line
 
@@ -52,6 +52,7 @@ Windows-only APIs and supports Windows, Linux and macOS. Tests currently run on 
 plaio info <file>                            # kind, length, header fields, block counts (or the .bimx cover bounds)
 plaio blocks <file>                          # one tab-separated line per indexed block (.pla, .pln)
 plaio directory <file> [--out <file.json>]   # object directories found in raw blocks (.pla, .pln)
+plaio cover <file.bimx> <output.png>          # save embedded PNG to a new file (no overwrite)
 plaio elements <file>                        # recognized elements as JSON (.pla, .pln)
 plaio stories <file>                         # saved project stories as JSON (.pla, .pln)
 plaio grids <file>                           # supported grid axes as JSON (.pla, .pln)

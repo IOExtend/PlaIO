@@ -18,6 +18,7 @@ internal static class Cli
         Usage: plaio info <file>
                plaio blocks <file>
                plaio directory <file> [--out <file.json>]
+               plaio cover <file.bimx> <output.png>
                plaio elements <file>
                plaio stories <file>
                plaio grids <file>
@@ -37,6 +38,7 @@ internal static class Cli
           directory  FDB only. Searches raw blocks for object directories; prints one summary line
                      per directory (blockOffset recordOffset phase records abutting overlapping duplicates);
                      with --out also writes all records as JSON.
+          cover      BIMx only. Saves the embedded PNG to a new file without replacing an existing file.
           elements   FDB only. Writes recognized elements and available basic parameters as JSON.
           stories    FDB only. Writes the saved project stories as JSON.
           grids      FDB only. Writes supported straight and circular grid axes as JSON.
@@ -66,8 +68,8 @@ internal static class Cli
                 string version = typeof(Cli).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
                 stdout.WriteLine($"plaio {version.Split('+')[0]}");
                 return ExitOk;
-            case "info" or "blocks" or "directory" or "elements" or "stories" or "grids" or "layers" or "materials" or "profiles"
-                or "classifications" or "properties" or "layouts":
+            case "info" or "blocks" or "directory" or "cover" or "elements" or "stories" or "grids" or "layers"
+                or "materials" or "profiles" or "classifications" or "properties" or "layouts":
                 break;
             default:
                 return Usage(stderr, command.StartsWith('-') ? $"Unknown option '{command}'." : $"Unknown command '{command}'.");
@@ -87,18 +89,22 @@ internal static class Cli
                 return Usage(stderr, $"Unknown option '{arg}'.");
             else if (arg.Length == 0)
                 return Usage(stderr, "The file name is empty.");
+            else if (file != null && command == "cover" && output == null)
+                output = arg;
             else if (file != null)
                 return Usage(stderr, $"Unexpected argument '{arg}'.");
             else
                 file = arg;
         }
         if (file == null) return Usage(stderr, $"'{command}' needs a file.");
+        if (command == "cover" && output == null) return Usage(stderr, "'cover' needs an output file.");
 
         try
         {
             var kind = PlaFile.DetectKind(file);
             if (kind == PlaFileKind.Unknown) return Fail(stderr, "not a recognized .pla/.pln/.bimx file.");
-            if (kind == PlaFileKind.Bimx && command != "info") return Fail(stderr, $"'{command}' needs a .pla or .pln file; this is a .bimx file.");
+            if (kind == PlaFileKind.Bimx && command is not ("info" or "cover")) return Fail(stderr, $"'{command}' needs a .pla or .pln file; this is a .bimx file.");
+            if (command == "cover" && kind != PlaFileKind.Bimx) return Fail(stderr, "'cover' needs a .bimx file.");
             switch (command)
             {
                 case "info" when kind == PlaFileKind.Bimx:
@@ -106,6 +112,9 @@ internal static class Cli
                     break;
                 case "info":
                     InfoFdb(file, stdout);
+                    break;
+                case "cover":
+                    CoverCommand(file, output!);
                     break;
                 case "blocks":
                     BlocksCommand(file, stdout);
@@ -186,6 +195,32 @@ internal static class Cli
         stdout.WriteLine($"coverOffset: 0x{document.CoverOffset:x}");
         stdout.WriteLine($"coverLength: {document.CoverLength}");
         stdout.WriteLine($"contentOffset: 0x{document.ContentOffset:x}");
+    }
+
+    private static void CoverCommand(string file, string output)
+    {
+        using var document = BimxDocument.Open(file);
+        byte[] png = document.ReadCover();
+        // Publish only a complete file. Never replace an existing destination, including the source itself.
+        string destination = Path.GetFullPath(output);
+        string directory = Path.GetDirectoryName(destination)
+            ?? throw new IOException($"'{output}' needs a file name.");
+        string temporary = Path.Combine(directory, $".plaio-{Guid.NewGuid():N}.tmp");
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(png);
+            }
+            File.Move(temporary, destination, overwrite: false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (created) File.Delete(temporary);
+            throw new IOException($"'{output}' cannot be written: {e.Message}", e);
+        }
     }
 
     private static void BlocksCommand(string file, TextWriter stdout)
