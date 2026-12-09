@@ -48,6 +48,7 @@ Windows-only APIs and supports Windows, Linux and macOS. Tests currently run on 
 plaio info <file>                            # kind, length, header fields, block counts (or the .bimx cover bounds)
 plaio blocks <file>                          # one tab-separated line per indexed block (.pla, .pln)
 plaio directory <file> [--out <file.json>]   # object directories found in raw blocks (.pla, .pln)
+plaio cover <file.bimx> <output.png>          # save embedded PNG to a new file (no overwrite)
 plaio --help
 plaio --version
 ```
