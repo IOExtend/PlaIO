@@ -40,7 +40,7 @@ dotnet add package PlaIO
 ```
 
 The library targets .NET 8 and .NET 10. It uses managed code without native dependencies, package dependencies or
-Windows-only APIs and supports Windows, Linux and macOS. Tests currently run on Windows.
+Windows-only APIs and supports Windows, Linux and macOS. CI builds and runs the test suite on all three systems.
 
 ## Command line
 
