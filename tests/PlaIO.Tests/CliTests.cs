@@ -107,13 +107,15 @@ public sealed class CliTests : IDisposable
         Assert.Contains("coverOffset: 0x4", output);
     }
 
-    [Fact]
-    public void CoverWritesOnlyTheOriginalPng()
+    [Theory]
+    [InlineData(5)]
+    [InlineData(236)]
+    public void CoverWritesOnlyTheOriginalPng(int nameLength)
     {
         var png = Synthetic.SimplePng();
         var bytes = Synthetic.Bimx(png, [1, 2, 3]);
         string input = Write("project.bimx", bytes);
-        string output = Path.Combine(_folder, "cover.png");
+        string output = Path.Combine(_folder, new string('a', nameLength) + ".png");
         var (code, _, err) = Run("cover", input, output);
         Assert.Equal(0, code);
         Assert.Empty(err);

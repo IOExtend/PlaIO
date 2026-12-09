@@ -145,7 +145,10 @@ internal static class Cli
         using var document = BimxDocument.Open(file);
         byte[] png = document.ReadCover();
         // Publish only a complete file. Never replace an existing destination, including the source itself.
-        string temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string destination = Path.GetFullPath(output);
+        string directory = Path.GetDirectoryName(destination)
+            ?? throw new IOException($"'{output}' needs a file name.");
+        string temporary = Path.Combine(directory, $".plaio-{Guid.NewGuid():N}.tmp");
         bool created = false;
         try
         {
@@ -154,7 +157,7 @@ internal static class Cli
                 created = true;
                 stream.Write(png);
             }
-            File.Move(temporary, output, overwrite: false);
+            File.Move(temporary, destination, overwrite: false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
