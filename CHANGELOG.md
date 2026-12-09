@@ -10,8 +10,8 @@ API between minor releases.
 
 - `PlaDocument.ReadEmbeddedLibraryCatalog()` returns verified archived GSM library parts with their original
   bytes, saved names, main and revision GUIDs, and the offsets of unreadable asset blocks.
-- Embedded library reading follows the decoded asset pool across QuickLZ frame boundaries, including asset
-  records whose headers are stored inside compressed frames.
+- Embedded library reading finds asset records across QuickLZ frame boundaries, including assets that follow
+  other record types in the same pool.
 - Doors with verified library descriptors expose the main and revision GUIDs recorded on the placed element.
 - Doors on supported straight walls expose their reference line position and nominal sill elevations in project
   and host-story coordinates in the core reader, CLI and IOScene.
@@ -135,8 +135,7 @@ API between minor releases.
 - The `PlaIO.Scene` adapter project (namespace `PlaIO.Scene`): `PlaSceneReader.Read(path)` turns a `.pla` or `.pln`
   container into an `IOScene` `SceneDocument` — one model per file with the frozen `Key` derivation (the
   `PlaSceneOptions.ModelKey`, else the file name), model metadata, and the `container-only` diagnostic.
-  The project is `IsPackable=false` and is not published; it ships on a
-  `PlaIO` release tag when the reader decodes elements and geometry. See `docs/scene.md`.
+  The NuGet package is built with the engine and ships on the same release tag. See `docs/scene.md`.
 
 - `PlaDocument.ReadPayload` decodes mode 2 (LZ) payloads. A payload may start with a 9-byte stream header with a
   0x46 or 0x47 marker and matching packed and unpacked sizes. The token stream produces the block's declared unpacked size and may reference the

@@ -9,9 +9,9 @@ Build settings shared by every project live in `Directory.Build.props`; the SDK 
 None. The library and the command line tool use only the .NET base class library, so the published packages bring no
 third-party code with them. No engine package depends on another IOExtend package.
 
-The `PlaIO.Scene` adapter (not published yet) depends on [`IOScene`](https://github.com/IOExtend/IOScene)
-`[0.1.2, 0.2.0-0.0)`. Version 0.1.2 adds the grid paths used by the adapter for circular axes. The range excludes
-previews of the next minor. `IOScene` itself has no dependencies.
+The `PlaIO.Scene` package depends on the exact same version of `PlaIO` and on
+[`IOScene`](https://github.com/IOExtend/IOScene) `[0.1.2, 0.2.0-0.0)`. Version 0.1.2 adds the grid paths used by
+the adapter for circular axes. The range excludes previews of the next minor. `IOScene` itself has no dependencies.
 
 ## Build-time packages
 

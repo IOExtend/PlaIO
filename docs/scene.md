@@ -65,5 +65,5 @@ A malformed or ambiguous indexed object class table, invalid grid store or inval
 
 ## Publication
 
-The adapter is available as a project reference. Its project currently has `IsPackable=false`.
-The package configuration specifies an exact PlaIO dependency and an `IOScene [0.1.2, 0.2.0-0.0)` range.
+The adapter is available as a project reference and is packaged for NuGet alongside the engine on the same release tag.
+The package depends on the same version of `PlaIO` and on `IOScene [0.1.2, 0.2.0-0.0)`.

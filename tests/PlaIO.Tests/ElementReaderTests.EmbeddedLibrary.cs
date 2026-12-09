@@ -14,7 +14,10 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Raw, true)]
     [InlineData(PlaBlockMode.ZeroMask, true)]
     [InlineData(PlaBlockMode.Lz, true)]
-    public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled)
+    [InlineData(PlaBlockMode.Raw, true, true)]
+    [InlineData(PlaBlockMode.ZeroMask, true, true)]
+    [InlineData(PlaBlockMode.Lz, true, true)]
+    public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled, bool mixedPool = false)
     {
         Guid assetClass = new("6faaf82c-c131-4f8b-b1d9-9706144935dd");
         Guid assetId = Guid.NewGuid(), family = Guid.NewGuid(), revision = Guid.NewGuid();
@@ -49,8 +52,9 @@ public partial class ElementReaderTests
             Asset(PlaBlockMode.Raw, invalidTextId, [1, 0, 1, 0, 0, 0, 0, 0xD8], "model/vnd.gs-gdl", gsm),
         ];
         byte[] classes = ClassTable((assetKind, assetClass));
+        byte[][] poolBlocks = mixedPool ? [Synthetic.Block(PlaBlockMode.Raw, [1, 2, 3], ver: 1, kind: 42), .. assets] : assets;
         using var doc = pooled
-            ? Open(classes, Synthetic.QuickLzPool(assets.SelectMany(asset => new[] { asset[..1], asset[1..^3], asset[^3..] })
+            ? Open(classes, Synthetic.QuickLzPool(poolBlocks.SelectMany(block => new[] { block[..1], block[1..^3], block[^3..] })
                 .Select(part => ((uint)part.Length, Synthetic.QuickLzFrame(part, part.Length, 0x46))).ToArray()))
             : Open([classes, .. assets]);
 

@@ -56,8 +56,8 @@ the 0.1.0 surface are unchanged: the options come through added overloads (`Open
 | `PlaStream.ReadExtent(ObjectDirectoryRecord record)` | The bytes addressed by a directory record. Throws `InvalidDataException` if the extent exceeds the stream or reaches the unreliable range. |
 
 The embedded library catalog reads Windows GSM version 46 from verified archive records. It recognizes raw, zero-mask
-and supported standalone QuickLZ payloads. For a verified QuickLZ asset pool, it reassembles the pool before reading
-its logical blocks. This includes asset headers and payloads that cross frame boundaries. Pool decoding respects
+and supported standalone QuickLZ payloads. It reassembles QuickLZ pools before reading their logical blocks.
+This includes asset records that follow other block types or cross frame boundaries. Pool decoding respects
 `MaxDecodedPoolBytes`.
 Readable assets with other media types are excluded. The GSM bytes belong to the archived revision, which may have a
 different GUID from the revision saved in an element's library reference. Library files linked outside the archive

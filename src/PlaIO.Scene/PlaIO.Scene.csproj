@@ -4,8 +4,7 @@
     <Description>Turns Archicad elements, properties and supported geometry read by PlaIO into IOScene scene documents.</Description>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- The adapter is available as a project reference. -->
-    <IsPackable>false</IsPackable>
+    <IsPackable>true</IsPackable>
     <!-- IOScene is referenced by a range whose upper bound is a prerelease ([0.N.0, 0.N+1.0-0.0)); NU5104 is expected. -->
     <NoWarn>$(NoWarn);NU5104</NoWarn>
   </PropertyGroup>

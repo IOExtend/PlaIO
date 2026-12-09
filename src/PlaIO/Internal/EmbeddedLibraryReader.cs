@@ -24,16 +24,16 @@ internal static class EmbeddedLibraryReader
             int first = index;
             while (index < standalone.Length && standalone[index].Offset < pool.End)
                 index++;
-            if (first == index && !StartsWithAsset(pool)) continue;
 
             byte[] decoded;
             try
             {
+                // An asset may follow another record and its header may cross a frame boundary.
                 decoded = pool.Decode();
             }
             catch (InvalidDataException)
             {
-                unreadable.Add(pool.Offset);
+                if (first != index || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
                 for (int i = first; i < index; i++) ReadStandalone(standalone[i]);
                 continue;
             }
