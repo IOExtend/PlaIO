@@ -53,6 +53,34 @@ internal static class Synthetic
         return header.ToArray();
     }
 
+    /// <summary>A block laid out as an allocation: <see cref="Block"/> with version 1 by default, padded with
+    /// <paramref name="padding"/> bytes to a whole number of 16-byte units, and with its unit count at +2 unless
+    /// <paramref name="units"/> overrides it.</summary>
+    public static byte[] AllocatedBlock(PlaBlockMode mode, byte[] payload, byte ver = 1, ushort kind = 0xFDEA, Guid? guid = null,
+        uint? unpacked = null, uint? extra = null, ushort? flagsOverride = null, uint? units = null, byte padding = 0, string tag = "BL")
+    {
+        byte[] block = Block(mode, payload, tag: tag, ver: ver, unpacked: unpacked, guid: guid ?? Guid.Empty, extra: extra,
+            kind: kind, flagsOverride: flagsOverride);
+        return Allocate(block, units, padding);
+    }
+
+    /// <summary><paramref name="bytes"/> padded to a whole number of 16-byte units, with the unit count written at +2
+    /// (or <paramref name="units"/>).</summary>
+    public static byte[] Allocate(byte[] bytes, uint? units = null, byte padding = 0)
+    {
+        int count = (bytes.Length + 15) / 16;
+        byte[] allocation = Enumerable.Repeat(padding, count * 16).ToArray();
+        bytes.CopyTo(allocation, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(allocation.AsSpan(2), units ?? (uint)count);
+        return allocation;
+    }
+
+    /// <summary><paramref name="count"/> gap units: 16 bytes each that start neither a block nor a section.</summary>
+    public static byte[] GapUnits(int count, byte fill = 0xEE) => Enumerable.Repeat(fill, 16 * count).ToArray();
+
+    /// <summary><paramref name="bytes"/> padded with zero bytes to a whole number of 16-byte units.</summary>
+    public static byte[] PadToUnit(byte[] bytes) => bytes.Concat(new byte[(16 - bytes.Length % 16) % 16]).ToArray();
+
     /// <summary>Mode-1 encoding of <paramref name="plain"/>: per 8 bytes a mask with a bit per non-zero byte, then those bytes.</summary>
     public static byte[] ZeroMask(byte[] plain)
     {

@@ -205,6 +205,24 @@ public sealed class CliTests : IDisposable
         Assert.Contains("mode Lz: 1", output);
         Assert.Contains("tag DY: 1", output);
         Assert.Contains("flag 0x10: 1", output);
+        // The synthetic blocks are not laid out in allocation units, so the byte scan builds the index from offset 32.
+        Assert.Contains("index: allocation walk, byte scan from 0x20", output);
+        Assert.Contains("walkStop: a block header at 0x20 lies in a unit the walk would skip", output);
+    }
+
+    [Fact]
+    public void InfoOnAllocatedFdbReportsTheWalk()
+    {
+        var data = Synthetic.Fdb(Synthetic.AllocatedBlock(PlaBlockMode.Raw, new byte[20]), Synthetic.GapUnits(2),
+            Synthetic.AllocatedBlock(PlaBlockMode.Raw, new byte[40], kind: 0xFFDC, flagsOverride: 0));
+        var (code, output, _) = Run("info", Write("w.pla", data));
+        Assert.Equal(0, code);
+        Assert.Contains("blocks: 1", output);
+        Assert.Contains("index: allocation walk" + Environment.NewLine, output);
+        Assert.DoesNotContain("walkStop:", output);
+        Assert.Contains("compressedSections: 0", output);
+        Assert.Contains("gapUnits: 2", output);
+        Assert.Contains("unparsedAllocations: 1", output);
     }
 
     [Fact]

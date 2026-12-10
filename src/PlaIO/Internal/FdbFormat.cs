@@ -16,6 +16,15 @@ internal static class FdbFormat
     /// <summary>The header part that is always present before the first block.</summary>
     public const int FirstBlockOffset = 32;
 
+    /// <summary>The allocation unit: blocks, compressed sections and gaps start on 16-byte boundaries from offset 32, and a
+    /// block's u32 at +2 is its length in these units.</summary>
+    public const int UnitSize = 16;
+
+    /// <summary>The block kind of free allocations: released space that can still hold the header, size included, and bytes
+    /// of the block it replaced. The walk steps over a 0xFFDC allocation whose header does not fit it; one whose header
+    /// fits is indexed like any block.</summary>
+    public const ushort FreeKind = 0xFFDC;
+
     public const ushort TagBL = 0x4C42;
     public const ushort TagDY = 0x5944;
 

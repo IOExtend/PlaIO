@@ -7,7 +7,8 @@ internal readonly record struct PoolRange(long Offset, long End, int UnpackedSiz
 
 internal static class PoolReader
 {
-    private static ReadOnlySpan<byte> Signature =>
+    /// <summary>The 16-byte marker that starts a compressed pool (a compressed section of the container).</summary>
+    internal static ReadOnlySpan<byte> Signature =>
         [0x79, 0xA8, 0xA9, 0x96, 0x45, 0xB4, 0x4A, 0xF3, 0x98, 0x38, 0x33, 0xC3, 0x3A, 0x06, 0x1B, 0x06];
 
     private const int PoolHeaderLength = 32;
@@ -62,6 +63,20 @@ internal static class PoolReader
             }
         }
         return pos;
+    }
+
+    /// <summary>The range of the pool whose marker is at <paramref name="offset"/>, or null when its header or frame
+    /// headers do not parse. Frames are checked, not decoded.</summary>
+    public static PoolRange? TryReadRange(Stream stream, long length, long offset)
+    {
+        try
+        {
+            return ReadLayout(stream, length, offset).Range;
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
     }
 
     public static byte[] Decode(Stream stream, long length, long offset, long maxDecodedBytes)
