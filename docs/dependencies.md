@@ -23,7 +23,7 @@ It is referenced by every project with `PrivateAssets` all, so it is not a depen
 
 ## Test packages
 
-Pinned to exact versions: Microsoft.NET.Test.Sdk 18.12.0, xunit 2.9.3 and xunit.runner.visualstudio 4.0.1.
+Microsoft.NET.Test.Sdk, xunit and xunit.runner.visualstudio are pinned to exact versions in `Directory.Packages.props`.
 They are referenced only by `tests/PlaIO.Tests`, which is not packed.
 
 ## Auditing
