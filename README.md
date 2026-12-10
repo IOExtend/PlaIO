@@ -1,13 +1,11 @@
-<p align="center">
-  <img src="docs/images/plaio-banner.png" alt="PlaIO" width="640">
-</p>
+![PlaIO](https://raw.githubusercontent.com/IOExtend/PlaIO/main/docs/images/plaio-banner.png)
 
 PlaIO is a pure managed .NET library and command line tool that reads the container of Archicad project files (`.pla`,
 `.pln`) and the cover image of BIMx files (`.bimx`) directly from disk, without Archicad and without native dependencies.
 
 In the [IOExtend](https://github.com/IOExtend) ecosystem PlaIO is a leaf engine with no dependency on scene types.
 The `PlaIO.Scene` adapter maps decoded elements, storeys, grids, properties and supported slab meshes into an `IOScene`
-document for [IOViewer](https://github.com/IOExtend/IOViewer) and coordination tools. See [the scene adapter](docs/scene.md).
+document for [IOViewer](https://github.com/IOExtend/IOViewer) and coordination tools. See [the scene adapter](https://github.com/IOExtend/PlaIO/blob/main/docs/scene.md).
 
 ## What it does
 
@@ -18,7 +16,7 @@ document for [IOViewer](https://github.com/IOExtend/IOViewer) and coordination t
   Some mode 1 blocks in real files do not decode (see [Limitations](#limitations)).
 - Searches raw blocks for object directories (30-byte records of class number, position, count and object GUID).
 - Reads the object class GUID table and lists recognized model elements with their GUIDs, type and basic parameters
-  where available. See [element coverage](docs/public-api.md#model-elements).
+  where available. See [element coverage](https://github.com/IOExtend/PlaIO/blob/main/docs/public-api.md#model-elements).
 - Lists project stories with their signed indices, saved names and elevations in metres.
 - Lists supported straight and circular grid axes with their saved labels and geometry in project coordinates.
 - Lists layer attributes with their GUIDs, project-local indices, saved names and intersection groups.
@@ -90,7 +88,7 @@ and `.pln` files. Messages go to standard error, prefixed with `plaio: `.
 | 1 | The command line is wrong: no command, an unknown command or option, a missing, empty or extra argument, or `--out` given twice or without a value. |
 | 2 | The input or output file cannot be used: it is missing, unreadable, not a recognised `.pla`, `.pln` or `.bimx` file, malformed, of the wrong kind for the command, or the output cannot be written. One line on standard error, no stack trace. |
 
-The commands, the JSON shape and a scripting example are described in [the command line page](docs/cli.md).
+The commands, the JSON shape and a scripting example are described in [the command line page](https://github.com/IOExtend/PlaIO/blob/main/docs/cli.md).
 
 ## Library
 
@@ -131,7 +129,7 @@ using (var bimx = BimxDocument.Open("model.bimx"))
 payload that does not decode. Each mode 2 read rebuilds the decoded history of preceding blocks. The library reports
 errors through exceptions.
 
-See the [public API](docs/public-api.md) for the supported surface and [dependencies](docs/dependencies.md) for package
+See the [public API](https://github.com/IOExtend/PlaIO/blob/main/docs/public-api.md) for the supported surface and [dependencies](https://github.com/IOExtend/PlaIO/blob/main/docs/dependencies.md) for package
 details.
 
 ## Documentation
@@ -253,21 +251,21 @@ when the inputs are not available:
   ignored by git.
 - `PLAIO_TEST_VECTORS` names a folder of test vectors: a `manifest.json` with inputs and expected outputs.
 
-The repository includes no Archicad files. See [private test fixtures](docs/test-fixtures.md) for details.
+The repository includes no Archicad files. See [private test fixtures](https://github.com/IOExtend/PlaIO/blob/main/docs/test-fixtures.md) for details.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Release changes are recorded in
-[CHANGELOG.md](CHANGELOG.md).
+See [CONTRIBUTING.md](https://github.com/IOExtend/PlaIO/blob/main/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/IOExtend/PlaIO/blob/main/CODE_OF_CONDUCT.md). Release changes are recorded in
+[CHANGELOG.md](https://github.com/IOExtend/PlaIO/blob/main/CHANGELOG.md).
 
 ## Security
 
 Report vulnerabilities through GitHub private vulnerability reporting in the repository's Security tab. Do not open
-public issues for security vulnerabilities. See [SECURITY.md](SECURITY.md).
+public issues for security vulnerabilities. See [SECURITY.md](https://github.com/IOExtend/PlaIO/blob/main/SECURITY.md).
 
 ## License and trademarks
 
-PlaIO is licensed under the [MIT License](LICENSE). Copyright holder: mahach666.
+PlaIO is licensed under the [MIT License](https://github.com/IOExtend/PlaIO/blob/main/LICENSE). Copyright holder: mahach666.
 
 Graphisoft, Archicad and BIMx are trademarks of Graphisoft SE. PlaIO is not affiliated with, endorsed by or sponsored
 by Graphisoft.
