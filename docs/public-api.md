@@ -2,8 +2,8 @@
 
 The `PlaIO` package is the supported surface listed here. The entry points (`PlaDocument`, `BimxDocument`, `PlaFile`,
 `PlaReaderOptions`) are in the namespace `PlaIO`; the types that describe the opened document (`PlaBlock`,
-`ObjectDirectory`, `CompressedPool`, `PoolSubgroup`, `PlaStream`, `FdbHeader`) are in `PlaIO.Model`. Everything else
-(the block scanner, the header parser, the payload decoders, the directory search, the PNG chunk walker) is `internal`
+`PlaBlockIndexInfo`, `ObjectDirectory`, `CompressedPool`, `PoolSubgroup`, `PlaStream`, `FdbHeader`) are in `PlaIO.Model`. Everything else
+(the allocation walker, the block scanner, the header parser, the payload decoders, the directory search, the PNG chunk walker) is `internal`
 in `PlaIO.Internal`; it can change in any release and is visible only to the test project through `InternalsVisibleTo`.
 
 ## File kind
@@ -37,7 +37,8 @@ the 0.1.0 surface are unchanged: the options come through added overloads (`Open
 | `PlaDocument.Open(string path, PlaReaderOptions? options)`, `PlaDocument.Open(Stream stream, bool leaveOpen, PlaReaderOptions? options)` | The same opens with explicit reader options. |
 | `PlaDocument.Length` | Length of the file in bytes. |
 | `PlaDocument.Header` | The `FdbHeader`. |
-| `PlaDocument.Blocks` | The block index in file order, found by scanning from offset 32. No on-disk block map is known, so completeness is not claimed. The scan can take a byte run for a block header, so the index may contain false entries. In real files a small share of mode 1 blocks does not decode to its declared size, and `ReadPayload` throws `InvalidDataException` for them. |
+| `PlaDocument.Blocks` | The block index in file order, found by walking the 16-byte allocation units from offset 32 (see [Block index](#block-index)). No on-disk block map is known, so completeness is not claimed. Where the walk stops early, the rest comes from the byte scan, which can take a byte run for a block header. In files indexed by the byte scan alone, a small share of mode 1 blocks did not decode to its declared size, and `ReadPayload` throws `InvalidDataException` for them. |
+| `PlaDocument.BlockIndex` | A `PlaBlockIndexInfo`: how `Blocks` was built. |
 | `PlaDocument.ReadPayload(PlaBlock block)` | The decoded payload of a block of this document. Decodes all three storage modes: raw (mode 0), zero masks (mode 1) and the LZ token stream (mode 2). A mode 2 payload may start with a 9-byte stream header with a 0x46 or 0x47 marker and matching packed and unpacked sizes. The token stream produces the block's declared unpacked size — some blocks declare a buffer larger than the stream produces, the tail of the buffer stays zero — and may reference the output of any preceding block, so the payload is produced by decoding every preceding block of the file in order into one global window; the cost of the call grows with the size of the file. Preceding blocks that do not decode (false entries of the scan) are skipped and leave the window unchanged. Throws `InvalidDataException` when a back-reference reaches beyond the decoded stream or the file is cut short, and `ArgumentException` when the block is not from this document. |
 | `PlaDocument.FindDirectories()` | Searches every raw (mode 0) block large enough for 64 records of 30 bytes for an object directory, at most one per block. Recomputed on each call; mode 1 payloads are not searched. |
 | `PlaDocument.ReadEmbeddedLibraryCatalog()` | Reads supported embedded GSM library parts in file order from the archive asset class. |
@@ -46,7 +47,8 @@ the 0.1.0 surface are unchanged: the options come through added overloads (`Open
 | `PlaDocument.Dispose()` | Releases the stream unless the document was opened with `leaveOpen`. |
 | `FdbHeader` | `Size` (64), `LayoutVersion` (u16 at offset 8), `FormatVersion` (u16 at offset 10), `Field12` (u32 at offset 12; meaning not documented), `Raw` (the first min(64, file length) bytes; bytes 32..63 overlap the first block). |
 | `PlaBlockMode` | `Raw` (0), `ZeroMask` (1, flag 0x100), `Lz` (2, flag 0x200): an LZ token stream decoded against the global window. |
-| `PlaBlock` | One indexed block: `Offset`, `Tag` (`BL` or `DY`), `Id` and `Kind` (raw), `Version` (0 or 1), `Flags` (raw), `SizeClass` (`Flags & 0xF`), `Mode`, `Guid` (present when flag 0x20 is set), `PackedSize`, `UnpackedSize`, `Extra` (present when flag 0x400 is set; raw), `PayloadOffset`, `HeaderLength`, `End`. |
+| `PlaBlock` | One indexed block: `Offset`, `Tag` (`BL` or `DY`), `Id` (u32 at +2: the allocation length in 16-byte units for walked blocks), `Kind` (u16 at +6, raw; equals the class number of directory records that address the block), `Version` (0 or 1), `Flags` (raw), `SizeClass` (`Flags & 0xF`), `Mode`, `Guid` (present when flag 0x20 is set), `PackedSize`, `UnpackedSize`, `Extra` (present when flag 0x400 is set; raw), `PayloadOffset`, `HeaderLength`, `End`, `AllocationLength` (`16 × Id` for a block found by the walk, null for one found by the byte scan). |
+| `PlaBlockIndexInfo` | `IsComplete` (every block comes from the walk), `ScanStartOffset` (null, or the offset from which the byte scan built the rest), `WalkStopReason` (why the walk stopped early, with the offset), `CompressedSections`, `GapUnits` and `UnparsedAllocations` (what the walk stepped over before any fallback). |
 | `ObjectDirectory` | A run of directory records inside a raw block: `Block`, `RecordOffset` (payload offset of the first record), `Phase` (`RecordOffset % 30`), `Records`, `AbuttingPairs`, `OverlappingPairs`, `DuplicatePositions`. The run is an estimate and can be shorter than the real directory: it stops after more than 8 consecutive records without an abutting neighbour. |
 | `ObjectDirectoryRecord` | The 30-byte record `[u16 class][u64 pos][u32 count][GUID16]` as `ClassNumber`, `Position`, `Count`, `ObjectId`. `PlaStream.ReadExtent` interprets the extent as bytes in the decoded global stream. The framed FDEA tables used by `ReadElements` store extents in 16-byte units in the decoded pool. |
 | `PlaStream.Length` | Length of the decoded stream in bytes, including the bytes beyond the unreliable boundary. |
@@ -62,6 +64,29 @@ This includes asset records that follow other block types or cross frame boundar
 Readable assets with other media types are excluded. The GSM bytes belong to the archived revision, which may have a
 different GUID from the revision saved in an element's library reference. Library files linked outside the archive
 and script evaluation require separate readers.
+
+## Block index
+
+After the 32-byte header the container is a sequence of 16-byte allocation units. `PlaDocument.Open` walks them:
+
+- A unit that starts with `BL` or `DY`, has 1 at byte 8 and a non-zero u32 at +2 starts an allocation of that many
+  units. Its header is parsed with the allocation as the bound for the payload; a block that parses is indexed with its
+  `AllocationLength`, one that does not is counted in `UnparsedAllocations`. Either way the walk continues at the end of
+  the allocation and never reads the bytes inside it, so a header-like byte run inside an allocation is never indexed.
+- A unit equal to the 16-byte compressed-section marker starts a compressed section (a pool). Its frame headers must
+  parse; the walk continues at the next unit boundary after the last frame. Blocks inside sections are not listed in
+  `Blocks`; `FindCompressedPools` returns the sections.
+- Any other unit is a gap unit and is skipped.
+
+The walk stops early when the bytes do not follow this layout: an allocation or section runs past the end of the file, a
+section does not parse, the file does not end on a unit boundary, a gap unit contains a header the byte scan would accept
+(for example a version 0 block or a block at an offset that is not a unit boundary), or a block header declares a payload
+past its allocation. Allocations of kind 0xFFDC are exempt from the last rule: they can keep the header of the block they
+replaced, with its old size, and are stepped over. When the walk stops, the byte scan builds the rest of the index from
+the end of the walk's last accepted allocation or section, and `BlockIndex.ScanStartOffset` and `WalkStopReason` say so.
+
+On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry the byte scan
+alone reported but the walk does not lies inside a 0xFFDC allocation or a compressed section.
 
 ## Model elements
 
@@ -539,7 +564,7 @@ independent decoding of saved-file frames verified the correspondence. PlaIO has
 
 | Member | Use |
 |---|---|
-| `PlaDocument.FindCompressedPools()` | Finds pool markers outside indexed block payloads and validates frame headers and sizes. The first call scans the file; later calls return the cached list, so the pool objects stay identical. |
+| `PlaDocument.FindCompressedPools()` | The compressed sections the allocation walk stepped over when it covered the whole file; otherwise finds pool markers outside indexed block payloads. Frame headers and sizes are validated either way. The first call builds the list; later calls return the cached list, so the pool objects stay identical. |
 | `CompressedPool.Offset` and `End` | File offsets of the pool marker and of the end of the pool. |
 | `CompressedPool.TotalDecompressed` and `BlockCount` | Decoded byte count and number of frames in the pool. |
 | `CompressedPool.Decode()` | Decoded frame payloads in order. Throws `InvalidDataException` on invalid framing or data (a pool past `PlaReaderOptions.MaxDecodedPoolBytes` included) and `ObjectDisposedException` after disposing the document. |
@@ -580,8 +605,8 @@ u16, so the decoder can discard older history between records.
 
 ## Resources and threads
 
-`PlaDocument` and `BimxDocument` never load the whole file into memory: the block index is built by scanning through the
-stream once, at `Open`, and payloads and the cover are read on request. The exception is `OpenStream`: its decoded global
+`PlaDocument` and `BimxDocument` never load the whole file into memory: the block index is built at `Open` by a walk that
+reads one header per allocation (plus a byte scan through the rest of the stream where the walk stops early), and payloads and the cover are read on request. The exception is `OpenStream`: its decoded global
 stream holds the whole decoded file in memory by design, bounded by `PlaReaderOptions.MaxGlobalStreamBytes`. A document
 is not thread-safe; use one per thread.
 After `Dispose`, `ReadPayload`, `FindDirectories`, `OpenStream` and `ReadCover` throw `ObjectDisposedException`.

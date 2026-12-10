@@ -16,7 +16,10 @@ public sealed class PlaDocument : IDisposable
     private IReadOnlyList<CompressedPool>? _pools;
     private bool _disposed;
 
-    private PlaDocument(Stream stream, bool leaveOpen, long length, FdbHeader header, List<PlaBlock> blocks, PlaReaderOptions options)
+    private readonly IReadOnlyList<PoolRange>? _walkedSections;
+
+    private PlaDocument(Stream stream, bool leaveOpen, long length, FdbHeader header, List<PlaBlock> blocks,
+        PlaBlockIndexInfo blockIndex, IReadOnlyList<PoolRange>? walkedSections, PlaReaderOptions options)
     {
         _stream = stream;
         _leaveOpen = leaveOpen;
@@ -24,6 +27,8 @@ public sealed class PlaDocument : IDisposable
         Header = header;
         _blocks = blocks;
         Blocks = blocks.AsReadOnly();
+        BlockIndex = blockIndex;
+        _walkedSections = walkedSections;
         _options = options;
     }
 
@@ -34,10 +39,18 @@ public sealed class PlaDocument : IDisposable
     public FdbHeader Header { get; }
 
     /// <summary>The block index, in file order, built once by <see cref="Open(Stream, bool, PlaReaderOptions)"/>. No on-disk block map is
-    /// known, so the index is found by scanning (from offset 32, one byte at a time, skipping accepted payloads) and makes no
-    /// claim of completeness. The scan can take a byte run for a block header, so the index may contain false entries, and
-    /// in real files a small share of mode 1 blocks does not decode to its declared size.</summary>
+    /// known, so the index is found by walking the container's 16-byte allocation units from offset 32: a block's u32 at +2
+    /// is its length in units, so the walk steps from block to block, over compressed sections and over gap units, and never
+    /// looks inside an allocation. Blocks inside compressed sections are not listed (see <see cref="FindCompressedPools"/>),
+    /// and allocations whose header this reader does not parse are stepped over. Where the bytes do not follow this layout,
+    /// the rest of the index comes from the byte scan (one byte at a time, skipping accepted payloads), which can take a byte
+    /// run for a block header; <see cref="BlockIndex"/> reports whether and from where that happened. In files indexed by the
+    /// byte scan alone a small share of mode 1 blocks did not decode to its declared size.</summary>
     public IReadOnlyList<PlaBlock> Blocks { get; }
+
+    /// <summary>How <see cref="Blocks"/> was built: whether the allocation walk covered the whole file and, if not, where
+    /// the byte scan took over and why.</summary>
+    public PlaBlockIndexInfo BlockIndex { get; }
 
     /// <summary>Opens the file at <paramref name="path"/> for reading.</summary>
     /// <exception cref="InvalidDataException">The file is not an FDB container or is cut short.</exception>
@@ -89,8 +102,27 @@ public sealed class PlaDocument : IDisposable
         if (kind != PlaFileKind.Fdb)
             throw new InvalidDataException($"Not an FDB container (detected kind: {kind}).");
 
-        var blocks = new BlockScanner(stream, length).Scan();
-        return new PlaDocument(stream, leaveOpen, length, new FdbHeader(raw), blocks, options);
+        var (blocks, index, sections) = BuildIndex(stream, length);
+        return new PlaDocument(stream, leaveOpen, length, new FdbHeader(raw), blocks, index, sections, options);
+    }
+
+    /// <summary>Walks the allocation units; where the walk stops, scans bytes from the end of its last accepted allocation
+    /// or section. The walked sections are returned only when the walk covered the whole file.</summary>
+    private static (List<PlaBlock> Blocks, PlaBlockIndexInfo Index, IReadOnlyList<PoolRange>? Sections) BuildIndex(Stream stream, long length)
+    {
+        var walk = new AllocationWalker(stream, length).Walk();
+        var blocks = walk.Blocks;
+        long? scanStart = null;
+        if (walk.StopReason is not null)
+        {
+            scanStart = walk.ResumeOffset;
+            var scanned = new BlockScanner(stream, length).Scan(walk.ResumeOffset);
+            if (blocks.Count + scanned.Count > FdbFormat.MaxBlocks)
+                throw new InvalidDataException($"More than {FdbFormat.MaxBlocks} blocks; reader limit reached.");
+            blocks.AddRange(scanned);
+        }
+        var index = new PlaBlockIndexInfo(scanStart, walk.StopReason, walk.Sections.Count, walk.GapUnits, walk.UnparsedAllocations);
+        return (blocks, index, scanStart is null ? walk.Sections.AsReadOnly() : null);
     }
 
     /// <summary>The decoded payload of a block of this document.</summary>
@@ -338,13 +370,16 @@ public sealed class PlaDocument : IDisposable
     /// <exception cref="InvalidDataException">A recognized layout record or navigator link is invalid.</exception>
     public PlaLayoutBook? ReadLayoutBook() => ElementReader.ReadLayoutBook(this, ReadObjectClasses());
 
-    /// <summary>Finds compressed pools whose marker and frame headers parse, outside indexed block payloads. The first
-    /// call scans the file; later calls return the cached list, so the pool objects stay identical.</summary>
+    /// <summary>Finds compressed pools whose marker and frame headers parse. When the allocation walk covered the whole file
+    /// (<see cref="PlaBlockIndexInfo.IsComplete"/>), these are the compressed sections it stepped over; otherwise the first
+    /// call searches the file outside indexed block payloads. Later calls return the cached list, so the pool objects stay
+    /// identical.</summary>
     public IReadOnlyList<CompressedPool> FindCompressedPools()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_pools is null)
-            _pools = PoolReader.Find(_stream, Length, Blocks).Select((range, index) => new CompressedPool(this, range, index)).ToList().AsReadOnly();
+            _pools = (_walkedSections ?? PoolReader.Find(_stream, Length, Blocks))
+                .Select((range, index) => new CompressedPool(this, range, index)).ToList().AsReadOnly();
         return _pools;
     }
 

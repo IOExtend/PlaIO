@@ -11,7 +11,8 @@ document for [IOViewer](https://github.com/IOExtend/IOViewer) and coordination t
 
 - Detects the file kind from the first bytes: the container shared by `.pla` and `.pln`, or `.bimx`.
 - Reads the container header and exposes its fields as raw values where their meaning is not documented.
-- Indexes the `BL` and `DY` blocks of the container in one forward scan, without loading the whole file.
+- Indexes the `BL` and `DY` blocks of the container by walking its 16-byte allocation units, without loading the whole
+  file; where the bytes do not follow that layout, a byte scan indexes the rest.
 - Decodes block payloads stored raw (mode 0), with zero masks (mode 1), or with LZ compression (mode 2).
   Some mode 1 blocks in real files do not decode (see [Limitations](#limitations)).
 - Searches raw blocks for object directories (30-byte records of class number, position, count and object GUID).
@@ -222,11 +223,13 @@ included in the repository. Files from other versions are not tested.
 - `PlaDocument.OpenStream().ReadExtent(record)` reads object bytes for directory records that address the reliable range
   of the decoded stream. Class names and the contents of objects (elements, parameters, geometry) are not interpreted.
 - Several header and block fields are exposed as raw values because their meaning is not documented.
-- The block index is built by scanning for block headers from offset 32. It is not checked against an index in the file,
-  so completeness is not claimed. The scan can also take a byte run for a block header, so the index may contain false
-  entries.
-- In real files a small share of mode 1 blocks does not decode to its declared size; `ReadPayload` throws
-  `InvalidDataException` for them.
+- The block index is built by walking the 16-byte allocation units from offset 32. No block map stored in the file is
+  known, so completeness is not claimed. Blocks inside compressed sections are not listed, and allocations whose header
+  the reader does not parse are stepped over. Where the walk stops early (`PlaDocument.BlockIndex`), the rest of the
+  index comes from a byte scan, which can take a byte run for a block header, so that part may contain false entries.
+- In files indexed by the byte scan alone, a small share of mode 1 blocks did not decode to its declared size, and
+  `ReadPayload` throws `InvalidDataException` for them. On the files checked with the allocation walk every indexed mode 1
+  block decodes, but that is not verified for all files.
 - Object directories are searched in raw (mode 0) blocks only, at most one per block. The record run that is found is an
   estimate and can be shorter than the real directory.
 - Of a `.bimx` file only the cover image is read.

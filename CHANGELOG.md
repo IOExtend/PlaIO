@@ -8,6 +8,11 @@ API between minor releases.
 
 ### Added
 
+- `PlaDocument.BlockIndex` (`PlaBlockIndexInfo`) reports how the block index was built: whether the allocation walk
+  covered the whole file, where and why the byte scan took over, and the compressed sections, gap units and unparsed
+  allocations the walk stepped over. `PlaBlock.AllocationLength` gives a walked block's allocation length (16 × `Id`).
+  `plaio info` prints these values.
+
 - `PlaDocument.ReadEmbeddedLibraryCatalog()` returns verified archived GSM library parts with their original
   bytes, saved names, main and revision GUIDs, and the offsets of unreadable asset blocks.
 - Embedded library reading finds asset records across QuickLZ frame boundaries, including assets that follow
@@ -182,6 +187,13 @@ API between minor releases.
   identical between calls.
 
 ### Changed
+
+- The block index is built by walking the container's 16-byte allocation units: a block's u32 at +2 is its length in
+  units, so the walk steps from allocation to allocation, over compressed sections and gap units, and no longer takes
+  header-like bytes inside free allocations or compressed sections for blocks, or misses a block that lies inside such a
+  false entry's payload. The byte scan remains as a fallback from the point where the bytes stop following that layout.
+  `plaio blocks` lists fewer entries on affected files. Blocks inside compressed sections are not listed (pools still
+  expose them). When the walk covers the whole file, `FindCompressedPools` returns the sections it stepped over.
 
 - The core library follows the IOExtend reference layout (RvtIO, NwcIO): the entry points (`PlaDocument`,
   `BimxDocument`, `PlaFile`, `PlaReaderOptions`) stay in `PlaIO`, while the document types moved to the namespace
