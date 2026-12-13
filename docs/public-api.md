@@ -22,7 +22,7 @@ in `PlaIO.Internal`; it can change in any release and is visible only to the tes
 | `PlaReaderOptions.Default` | The options a reader uses when the caller passes none. |
 | `PlaReaderOptions.MaxGlobalStreamBytes` | Cap on the decoded global stream (`OpenStream`) and on the window a mode-2 `ReadPayload` builds (default: the most one in-memory stream can hold). A block whose declared size grows the window past the cap throws `InvalidDataException` before it is decoded. |
 | `PlaReaderOptions.MaxDecodedPoolBytes` | Cap on the decoded size of one compressed pool (default: 512 MiB). A pool that declares more makes `Decode` throw `InvalidDataException`. |
-| `PlaReaderOptions.MaxCoverBytes` | Cap on the `.bimx` cover image read into memory (default: 64 MiB). A larger cover makes `ReadCover` throw `InvalidDataException`. |
+| `PlaReaderOptions.MaxCoverBytes` | Cap on the `.bimx` cover image that can be extracted (default: 64 MiB). A larger cover makes `ReadCover` and `CopyCoverTo` throw `InvalidDataException`. |
 
 The caps are reader limits, not facts of the format. The options are immutable — build a new instance to change a
 limit; `Default` cannot be mutated, so one reader never changes the limits of another. The entry-point signatures of
@@ -600,7 +600,8 @@ u16, so the decoder can discard older history between records.
 | `BimxDocument.CoverOffset` | Offset of the PNG cover image: always 4, right after the signature. |
 | `BimxDocument.CoverLength` | Length of the cover, from the PNG signature through the IEND chunk and its CRC. |
 | `BimxDocument.ContentOffset` | `CoverOffset + CoverLength`. The content after the cover is not interpreted. |
-| `BimxDocument.ReadCover()` | The PNG cover image. Throws `InvalidDataException` when the cover is larger than `PlaReaderOptions.MaxCoverBytes` (64 MiB by default). |
+| `BimxDocument.ReadCover()` | The PNG cover image as a byte array, subject to `PlaReaderOptions.MaxCoverBytes`. |
+| `BimxDocument.CopyCoverTo(Stream destination)` | Writes the original PNG at the destination’s current position in bounded chunks. The destination stays open; the same cover size cap applies. A failed copy may leave partial data in the destination. |
 | `BimxDocument.Dispose()` | Releases the stream unless the document was opened with `leaveOpen`. |
 
 ## Resources and threads
