@@ -67,10 +67,10 @@ using (var bimx = BimxDocument.Open("model.bimx"))
 
 Use `PlaFile.DetectKind` to tell an FDB container (`.pla`, `.pln`) from a `.bimx` file before opening it.
 
-The library never writes to the console and has no diagnostic writer. A file it cannot read is reported by an exception: `InvalidDataException` for data that is not the expected kind, does not decode to its declared size, or is cut short, and the usual I/O exceptions for a file that cannot be opened.
+The library never writes to the console and has no diagnostic writer. `PlaDocument.BlockIndex` reports how the block index was built, including where and why the allocation walk handed over to the byte scan. A file it cannot read is reported by an exception: `InvalidDataException` for data that is not the expected kind, does not decode to its declared size, or is cut short, and the usual I/O exceptions for a file that cannot be opened.
 
 The supported surface is listed in [Public API](public-api.md); every type is in the [API reference](api/PlaIO.yml).
 
 ## Status
 
-PlaIO 0.1.0 is a preview and the API can change before 1.0. Use `PlaDocument.OpenStream().ReadExtent(record)` to read object bytes at a directory record's position and count. The stream rejects extents beyond its reliable range. Class names and object contents are not interpreted. In real files a small share of mode 1 blocks does not decode to its declared size, and `ReadPayload` throws `InvalidDataException` for them. The block index is found by scanning and may contain false entries.
+PlaIO 0.1.0 is a preview and the API can change before 1.0. Use `PlaDocument.OpenStream().ReadExtent(record)` to read object bytes at a directory record's position and count. The stream rejects extents beyond its reliable range. Class names and object contents are not interpreted. In real files a small share of mode 1 blocks does not decode to its declared size, and `ReadPayload` throws `InvalidDataException` for them. The block index is found by walking the container's 16-byte allocation units; where the walk stops early, `PlaDocument.BlockIndex` says from where a byte scan, which may take false entries, built the rest.

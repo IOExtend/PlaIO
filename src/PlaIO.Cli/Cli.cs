@@ -31,7 +31,9 @@ internal static class Cli
                plaio --help | --version
 
           info       Kind and length. FDB: header fields (hex), raw header bytes 32..63 (hex),
-                     block counts per mode and per tag, number of blocks with flag 0x10.
+                     block counts per mode and per tag, number of blocks with flag 0x10, how the
+                     block index was built (allocation walk, and where a byte scan took over),
+                     compressed sections, gap units and unparsed allocations the walk stepped over.
                      BIMx: cover offset, cover length, content offset.
           blocks     FDB only. Tab-separated header line, then one line per indexed block:
                      offset tag id kind ver flags class mode packed unpacked extra payloadOffset guid
@@ -185,6 +187,12 @@ internal static class Cli
         foreach (string tag in new[] { "BL", "DY" })
             stdout.WriteLine($"tag {tag}: {document.Blocks.Count(b => b.Tag == tag)}");
         stdout.WriteLine($"flag 0x10: {document.Blocks.Count(b => (b.Flags & 0x10) != 0)}");
+        var index = document.BlockIndex;
+        stdout.WriteLine($"index: {(index.IsComplete ? "allocation walk" : $"allocation walk, byte scan from {Hex((ulong)index.ScanStartOffset!.Value, 0)}")}");
+        if (!index.IsComplete) stdout.WriteLine($"walkStop: {index.WalkStopReason}");
+        stdout.WriteLine($"compressedSections: {index.CompressedSections}");
+        stdout.WriteLine($"gapUnits: {index.GapUnits}");
+        stdout.WriteLine($"unparsedAllocations: {index.UnparsedAllocations}");
     }
 
     private static void InfoBimx(string file, TextWriter stdout)

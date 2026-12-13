@@ -16,7 +16,8 @@ public enum PlaBlockMode
 }
 
 /// <summary>One block of the index: header fields as stored, plus where the payload lies. Fields whose meaning is not
-/// documented (<see cref="Id"/>, <see cref="Kind"/>, <see cref="Extra"/>, flag 0x10) are exposed raw.</summary>
+/// documented (<see cref="Kind"/>, <see cref="Extra"/>, flag 0x10) are exposed raw; <see cref="Id"/> is raw but is the
+/// allocation length in 16-byte units for blocks found by the allocation walk.</summary>
 public sealed class PlaBlock
 {
     internal PlaBlock(long offset, string tag, uint id, ushort kind, byte version, ushort flags, PlaBlockMode mode,
@@ -42,10 +43,12 @@ public sealed class PlaBlock
     /// <summary>"BL" or "DY".</summary>
     public string Tag { get; }
 
-    /// <summary>The u32 at +2, raw; meaning not documented.</summary>
+    /// <summary>The u32 at +2, raw. For a block found by the allocation walk it is the length of the block's allocation in
+    /// 16-byte units (see <see cref="AllocationLength"/>); for a block found by the byte scan it is not checked.</summary>
     public uint Id { get; }
 
-    /// <summary>The u16 at +6, raw; meaning not documented.</summary>
+    /// <summary>The u16 at +6, raw. On blocks that object directory records address it equals the record's file-local class
+    /// number; other values are not documented.</summary>
     public ushort Kind { get; }
 
     /// <summary>The byte at +8: 0 or 1.</summary>
@@ -80,4 +83,8 @@ public sealed class PlaBlock
 
     /// <summary>File offset just past the payload.</summary>
     public long End => PayloadOffset + PackedSize;
+
+    /// <summary>Length in bytes of the block's allocation, <c>16 × <see cref="Id"/></c>, header and padding included, when the
+    /// block was found by the allocation walk; the payload lies inside it. Null for a block found by the byte scan.</summary>
+    public long? AllocationLength { get; internal set; }
 }
