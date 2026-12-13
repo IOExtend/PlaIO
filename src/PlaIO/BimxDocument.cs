@@ -90,11 +90,45 @@ public sealed class BimxDocument : IDisposable
     public byte[] ReadCover()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (CoverLength > _maxCoverLength)
-            throw new InvalidDataException($"The cover image is {CoverLength} bytes; this reader reads at most {_maxCoverLength}.");
+        EnsureCoverSize();
         var cover = new byte[CoverLength];
         StreamReads.ReadExactlyAt(_stream, CoverOffset, cover, "the cover image");
         return cover;
+    }
+
+    /// <summary>Copies the original PNG to a separate writable stream at its current position, without buffering the
+    /// entire cover. The destination stays open and need not be seekable. If a copy fails it may contain partial data.</summary>
+    /// <exception cref="InvalidDataException">The cover exceeds <see cref="PlaReaderOptions.MaxCoverBytes"/> or the input ends early.</exception>
+    public void CopyCoverTo(Stream destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!destination.CanWrite || ReferenceEquals(_stream, destination))
+            throw new ArgumentException("The destination must be a separate writable stream.", nameof(destination));
+
+        EnsureCoverSize();
+        _stream.Seek(CoverOffset, SeekOrigin.Begin);
+        Span<byte> buffer = stackalloc byte[8192];
+        for (long remaining = CoverLength; remaining > 0;)
+        {
+            var chunk = buffer[..(int)Math.Min(remaining, buffer.Length)];
+            try
+            {
+                _stream.ReadExactly(chunk);
+            }
+            catch (EndOfStreamException e)
+            {
+                throw new InvalidDataException("Unexpected end of file while copying the cover image.", e);
+            }
+            destination.Write(chunk);
+            remaining -= chunk.Length;
+        }
+    }
+
+    private void EnsureCoverSize()
+    {
+        if (CoverLength > _maxCoverLength)
+            throw new InvalidDataException($"The cover image is {CoverLength} bytes; this reader reads at most {_maxCoverLength}.");
     }
 
     /// <summary>Releases the stream unless the document was opened with leaveOpen.</summary>

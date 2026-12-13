@@ -20,6 +20,32 @@ public class BimxDocumentTests
     }
 
     [Fact]
+    public void CopyCoverTo_PreservesEveryByteWithoutCopyingTrailingContent()
+    {
+        var png = Synthetic.Png(("IHDR", new byte[13]), ("IDAT", new byte[24_001]), ("IEND", []));
+        using var document = BimxDocument.Open(new MemoryStream(Synthetic.Bimx(png, Trailing)));
+        // Use a growable non-seekable destination.
+        using var destination = new NonSeekableDestination();
+        destination.WriteByte(42);
+
+        document.CopyCoverTo(destination);
+
+        Assert.True(destination.CanWrite);
+        Assert.Equal(Synthetic.Concat([42], png), destination.ToArray());
+    }
+
+    [Fact]
+    public void CopyCoverTo_ReportsAnInputThatEndsEarly()
+    {
+        var png = Synthetic.SimplePng();
+        using var source = new MemoryStream(Synthetic.Bimx(png, Trailing));
+        using var document = BimxDocument.Open(source, leaveOpen: true);
+        source.SetLength(document.ContentOffset - 1);
+        using var destination = new MemoryStream();
+        Assert.Throws<InvalidDataException>(() => document.CopyCoverTo(destination));
+    }
+
+    [Fact]
     public void CoverMayEndTheFile()
     {
         var png = Synthetic.SimplePng();
@@ -63,6 +89,9 @@ public class BimxDocumentTests
             leaveOpen: false, options: new PlaReaderOptions { MaxCoverBytes = png.Length - 1 });
         Assert.Equal(png.Length, document.CoverLength);
         Assert.Throws<InvalidDataException>(() => document.ReadCover());
+        using var destination = new MemoryStream();
+        Assert.Throws<InvalidDataException>(() => document.CopyCoverTo(destination));
+        Assert.Empty(destination.ToArray());
     }
 
     [Fact]
@@ -103,6 +132,11 @@ public class BimxDocumentTests
     [Fact]
     public void NonSeekableStreamIsRejected() =>
         Assert.Throws<ArgumentException>(() => BimxDocument.Open(new NonSeekableStream(Synthetic.Bimx(Synthetic.SimplePng(), []))));
+
+    private sealed class NonSeekableDestination : MemoryStream
+    {
+        public override bool CanSeek => false;
+    }
 
     private sealed class NonSeekableStream(byte[] data) : MemoryStream(data)
     {

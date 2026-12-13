@@ -21,7 +21,7 @@ public sealed class PlaReaderOptions
     /// <see cref="Model.CompressedPool.Decode"/> throw <see cref="InvalidDataException"/> naming the cap.</summary>
     public long MaxDecodedPoolBytes { get; init; } = Internal.FdbFormat.MaxDecodedPoolBytes;
 
-    /// <summary>Cap on the .bimx cover image that is read into memory (default: 64 MiB). A larger cover makes
-    /// <see cref="BimxDocument.ReadCover"/> throw <see cref="InvalidDataException"/> naming the cap.</summary>
+    /// <summary>Cap on the .bimx cover image that can be extracted (default: 64 MiB). A larger cover makes
+    /// <see cref="BimxDocument.ReadCover"/> and <see cref="BimxDocument.CopyCoverTo"/> throw <see cref="InvalidDataException"/> naming the cap.</summary>
     public long MaxCoverBytes { get; init; } = Internal.FdbFormat.MaxCoverLength;
 }
