@@ -21,8 +21,8 @@ internal sealed record AllocationWalk(List<PlaBlock> Blocks, List<PoolRange> Sec
 /// <remarks>
 /// <para>The walk stops early, and reports where and why, when the units do not fit this layout: an allocation or section
 /// runs past the end of the file, a section header does not parse, the file does not end on a unit boundary, a gap unit
-/// contains a block header the walk would otherwise skip, or a block header declares a payload past its allocation. A
-/// free allocation (kind 0xFFDC) is exempt from the last rule: it keeps the header of the block it replaced, size
+/// contains a block header or compressed section the walk would otherwise skip, or a block header declares a payload
+/// past its allocation. A free allocation (kind 0xFFDC) is exempt from the last rule: it keeps the header of the block it replaced, size
 /// included, and is stepped over like any allocation whose header does not parse. The caller then builds the rest of the index with the
 /// byte scan from <see cref="AllocationWalk.ResumeOffset"/>.</para>
 /// <para>Blocks inside compressed sections are not indexed here; the pool readers decode them.</para>
@@ -111,8 +111,8 @@ internal sealed class AllocationWalker
                 continue;
             }
 
-            if (FindHeaderInUnit(offset) is { } hidden)
-                return Stop(hidden, $"a block header at 0x{hidden:x} lies in a unit the walk would skip");
+            if (FindRecordInGap(offset) is { } hidden)
+                return Stop(hidden.Offset, $"a {hidden.Kind} at 0x{hidden.Offset:x} lies in a unit the walk would skip");
             gapUnits++;
             offset += FdbFormat.UnitSize;
         }
@@ -120,17 +120,17 @@ internal sealed class AllocationWalker
         return new AllocationWalk(blocks, sections, gapUnits, unparsed, null, null) { ResumeOffset = offset };
     }
 
-    /// <summary>The offset of the first block header that starts inside the gap unit at <paramref name="unit"/> and that the
-    /// byte scan would accept, or null. Real files have few gap units; a header inside one means the bytes do not follow
-    /// the allocation layout from here (blocks at offsets that are not unit boundaries, or a version 0 block).</summary>
-    private long? FindHeaderInUnit(long unit)
+    /// <summary>Checks whether the older scans would find a block or pool starting in this gap unit.</summary>
+    private (long Offset, string Kind)? FindRecordInGap(long unit)
     {
         for (long pos = unit; pos < unit + FdbFormat.UnitSize; pos++)
         {
             var at = Peek(pos, (int)Math.Min(FdbFormat.MaxBlockHeaderLength, _length - pos));
             if (at.Length >= 2 && (at[0] == 'B' && at[1] == 'L' || at[0] == 'D' && at[1] == 'Y') &&
                 BlockHeaderParser.TryParse(at, pos, _length, out _))
-                return pos;
+                return (pos, "block header");
+            if (at.StartsWith(PoolReader.Signature) && PoolReader.TryReadRange(_stream, _length, pos) is not null)
+                return (pos, "compressed section");
         }
         return null;
     }

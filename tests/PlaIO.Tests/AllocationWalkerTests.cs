@@ -121,6 +121,26 @@ public class AllocationWalkerTests
         Assert.Equal(content, pool.Decode());
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(15)]
+    public void UnalignedCompressedSectionRemainsDiscoverable(int leadingBytes)
+    {
+        var first = Raw(8);
+        byte[] content = [0x21, 0x33, 0x55];
+        var poolBytes = Synthetic.QuickLzPool(((uint)content.Length,
+            Synthetic.QuickLzFrame(content, content.Length, flags: 0x44)));
+        var data = Synthetic.Fdb(first, Synthetic.PadToUnit(Synthetic.Concat(new byte[leadingBytes], poolBytes)));
+        using var document = Open(data);
+
+        long gapOffset = 32 + first.Length;
+        Assert.Equal(gapOffset, document.BlockIndex.ScanStartOffset);
+        Assert.Contains("a compressed section", document.BlockIndex.WalkStopReason);
+        var pool = Assert.Single(document.FindCompressedPools());
+        Assert.Equal(gapOffset + leadingBytes, pool.Offset);
+        Assert.Equal(content, pool.Decode());
+    }
+
     [Fact]
     public void GapUnitsAndOneUnitAllocationsAreSteppedOver()
     {

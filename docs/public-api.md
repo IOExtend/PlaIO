@@ -79,10 +79,10 @@ After the 32-byte header the container is a sequence of 16-byte allocation units
 - Any other unit is a gap unit and is skipped.
 
 The walk stops early when the bytes do not follow this layout: an allocation or section runs past the end of the file, a
-section does not parse, the file does not end on a unit boundary, a gap unit contains a header the byte scan would accept
-(for example a version 0 block or a block at an offset that is not a unit boundary), or a block header declares a payload
-past its allocation. Allocations of kind 0xFFDC are exempt from the last rule: they can keep the header of the block they
-replaced, with its old size, and are stepped over. When the walk stops, the byte scan builds the rest of the index from
+section does not parse, the file does not end on a unit boundary, a gap unit contains a block header or pool marker the
+byte scans would accept, or a block header declares a payload past its allocation. Allocations of kind 0xFFDC are exempt
+from the last rule: they can keep the header of the block they replaced, with its old size, and are stepped over.
+When the walk stops, the byte scan builds the rest of the index from
 the end of the walk's last accepted allocation or section, and `BlockIndex.ScanStartOffset` and `WalkStopReason` say so.
 
 On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry the byte scan
