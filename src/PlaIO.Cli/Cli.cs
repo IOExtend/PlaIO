@@ -200,7 +200,6 @@ internal static class Cli
     private static void CoverCommand(string file, string output)
     {
         using var document = BimxDocument.Open(file);
-        byte[] png = document.ReadCover();
         // Publish only a complete file. Never replace an existing destination, including the source itself.
         string destination = Path.GetFullPath(output);
         string directory = Path.GetDirectoryName(destination)
@@ -212,11 +211,11 @@ internal static class Cli
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                stream.Write(png);
+                document.CopyCoverTo(stream);
             }
             File.Move(temporary, destination, overwrite: false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             if (created) File.Delete(temporary);
             throw new IOException($"'{output}' cannot be written: {e.Message}", e);
