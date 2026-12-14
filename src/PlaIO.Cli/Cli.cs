@@ -246,6 +246,17 @@ internal static class Cli
 
     private static void DirectoryCommand(string file, string? output, TextWriter stdout)
     {
+        if (output != null)
+        {
+            string destination = Path.GetFullPath(output);
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (string.Equals(Path.GetFullPath(file), destination, comparison))
+                throw new IOException($"'{output}' cannot be written: the output must differ from the input file.");
+            if (File.Exists(destination) && PlaFile.DetectKind(destination) != PlaFileKind.Unknown)
+                throw new IOException($"'{output}' cannot be written: refusing to replace an Archicad or BIMx file.");
+        }
+
         using var document = PlaDocument.Open(file);
         var directories = document.FindDirectories();
         stdout.WriteLine("blockOffset\trecordOffset\tphase\trecords\tabutting\toverlapping\tduplicates");
