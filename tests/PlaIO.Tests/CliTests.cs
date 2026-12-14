@@ -387,6 +387,40 @@ public sealed class CliTests : IDisposable
         Assert.True(File.Exists(json));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectoryDoesNotReplaceItsInput(bool useDotSegment)
+    {
+        byte[] original = SampleFdb();
+        string input = Write("project.pln", original);
+        string target = useDotSegment ? Path.Combine(_folder, ".", "project.pln") : input;
+        var (code, output, err) = Run("directory", input, "--out", target);
+
+        Assert.Equal(2, code);
+        Assert.Empty(output);
+        Assert.Contains("must differ from the input file", err);
+        Assert.Equal(original, File.ReadAllBytes(input));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectoryDoesNotReplaceAnotherModelRecognizedByItsHeader(bool bimx)
+    {
+        string input = Write("project.pln", SampleFdb());
+        byte[] original = bimx ? "BIMx"u8.ToArray() : SampleFdb();
+        string target = Write("directories.json", original);
+        var (code, output, err) = Run("directory", input, "--out", target);
+
+        Assert.Equal(2, code);
+        Assert.Empty(output);
+        Assert.Contains("refusing to replace an Archicad or BIMx file", err);
+        Assert.Equal(original, File.ReadAllBytes(target));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
     [Fact]
     public void OutputReplacesAnExistingFile()
     {
