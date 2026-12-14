@@ -300,6 +300,34 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void CoverOverTheSizeLimitIsReportedAsAnInputError()
+    {
+        // A cover one byte over the 64 MiB limit; the file is extended without writing its data.
+        const long dataLength = (64L << 20) - 8 - 12 - 12 + 1;
+        string input = Path.Combine(_folder, "large.bimx");
+        using (var file = new FileStream(input, FileMode.CreateNew, FileAccess.Write))
+        {
+            file.Write("BIMx"u8);
+            file.Write(Synthetic.PngSignature);
+            var length = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(length, (uint)dataLength);
+            file.Write(length);
+            file.Write("IDAT"u8);
+            file.Seek(dataLength + 4, SeekOrigin.Current);
+            file.Write([0, 0, 0, 0, .. "IEND"u8, 0xAE, 0x42, 0x60, 0x82]);
+        }
+        string output = Path.Combine(_folder, "cover.png");
+
+        var (code, _, err) = Run("cover", input, output);
+
+        Assert.Equal(2, code);
+        Assert.Contains("reads at most 67108864", err);
+        Assert.DoesNotContain("cannot be written", err);
+        Assert.False(File.Exists(output));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
     public void BlocksListsEveryBlock()
     {
         var (code, output, _) = Run("blocks", Write("a.pla", SampleFdb()));

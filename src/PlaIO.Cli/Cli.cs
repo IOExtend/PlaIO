@@ -223,7 +223,13 @@ internal static class Cli
             }
             File.Move(temporary, destination, overwrite: false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (InvalidDataException)
+        {
+            // The cover cannot be read (over the size limit or cut short): an input error, not a failed write.
+            if (created) File.Delete(temporary);
+            throw;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (created) File.Delete(temporary);
             throw new IOException($"'{output}' cannot be written: {e.Message}", e);
