@@ -25,6 +25,7 @@ standard error and tells success from failure by its exit code. It uses only the
 
 The command comes first. `--out` is the only option and is accepted by `directory` only. The kind of the file is detected
 from its first bytes, not from its extension. The `cover` command requires an output file name as its second positional argument.
+Use a path such as `./-report.json` if the file name starts with a dash.
 
 ## Exit codes
 
