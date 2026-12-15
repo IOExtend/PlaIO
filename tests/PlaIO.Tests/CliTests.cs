@@ -54,6 +54,18 @@ public sealed class CliTests : IDisposable
         Assert.Contains("export", err);
     }
 
+    [Theory]
+    [InlineData("--out")]
+    [InlineData("--verbose")]
+    public void DirectoryRequiresAFileNameBeforeAnotherOption(string option)
+    {
+        // Do not touch the filesystem: invalid syntax is reported before opening the input.
+        var (code, output, error) = Run("directory", Path.Combine(_folder, "missing.pla"), "--out", option);
+        Assert.Equal(1, code);
+        Assert.Empty(output);
+        Assert.Contains("--out needs a file name.", error);
+    }
+
     [Fact]
     public void HelpPrintsUsageAndVersionPrintsTheToolVersion()
     {
