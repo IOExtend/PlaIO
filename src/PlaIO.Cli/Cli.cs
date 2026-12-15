@@ -84,10 +84,11 @@ internal static class Cli
             if (arg == "--out" && command == "directory")
             {
                 if (output != null) return Usage(stderr, "--out is given twice.");
-                if (i + 1 >= args.Length || args[i + 1].Length == 0) return Usage(stderr, "--out needs a file name.");
+                if (i + 1 >= args.Length || args[i + 1].Length == 0 || IsOption(args[i + 1]))
+                    return Usage(stderr, "--out needs a file name.");
                 output = args[++i];
             }
-            else if (arg.StartsWith('-') && arg.Length > 1)
+            else if (IsOption(arg))
                 return Usage(stderr, $"Unknown option '{arg}'.");
             else if (arg.Length == 0)
                 return Usage(stderr, "The file name is empty.");
@@ -169,6 +170,8 @@ internal static class Cli
             return Fail(stderr, e.Message);
         }
     }
+
+    private static bool IsOption(string arg) => arg.Length > 1 && arg.StartsWith('-');
 
     private static void InfoFdb(string file, TextWriter stdout)
     {
