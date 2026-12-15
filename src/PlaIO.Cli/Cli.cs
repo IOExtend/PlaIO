@@ -246,15 +246,14 @@ internal static class Cli
 
     private static void DirectoryCommand(string file, string? output, TextWriter stdout)
     {
-        if (output != null)
+        const string protectedOutput = "refusing to replace an Archicad or BIMx file.";
+        string? destination = output == null ? null : Path.GetFullPath(output);
+        if (destination != null)
         {
-            string destination = Path.GetFullPath(output);
-            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (string.Equals(Path.GetFullPath(file), destination, comparison))
+            if (string.Equals(Path.GetFullPath(file), destination, StringComparison.Ordinal))
                 throw new IOException($"'{output}' cannot be written: the output must differ from the input file.");
             if (File.Exists(destination) && PlaFile.DetectKind(destination) != PlaFileKind.Unknown)
-                throw new IOException($"'{output}' cannot be written: refusing to replace an Archicad or BIMx file.");
+                throw new IOException($"'{output}' cannot be written: {protectedOutput}");
         }
 
         using var document = PlaDocument.Open(file);
@@ -262,19 +261,27 @@ internal static class Cli
         stdout.WriteLine("blockOffset\trecordOffset\tphase\trecords\tabutting\toverlapping\tduplicates");
         foreach (var d in directories)
             stdout.WriteLine($"0x{d.Block.Offset:x}\t{d.RecordOffset}\t{d.Phase}\t{d.Records.Count}\t{d.AbuttingPairs}\t{d.OverlappingPairs}\t{d.DuplicatePositions}");
-        if (output == null) return;
+        if (destination == null) return;
         // Written next to the target under a unique name and moved into place, so a failed write never leaves a truncated
         // JSON file behind and no existing file other than the target is touched.
-        string temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool created = false;
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
                 DirectoryJson.Write(stream, document.Length, directories);
-            File.Move(temporary, output, overwrite: true);
+            }
+            // The destination might have changed while finding directories and writing the JSON.
+            bool overwrite = File.Exists(destination);
+            if (overwrite && PlaFile.DetectKind(destination) != PlaFileKind.Unknown)
+                throw new IOException(protectedOutput);
+            File.Move(temporary, destination, overwrite);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            if (created) File.Delete(temporary);
             throw new IOException($"'{output}' cannot be written: {e.Message}", e);
         }
     }

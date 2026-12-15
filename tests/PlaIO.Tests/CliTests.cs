@@ -421,6 +421,38 @@ public sealed class CliTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectoryKeepsAProjectSavedToTheTargetDuringExport(bool targetExists)
+    {
+        string input = Write("project.pln", SampleFdb());
+        string target = Path.Combine(_folder, "directories.json");
+        if (targetExists)
+            File.WriteAllText(target, "{}");
+        byte[] project = SampleFdb();
+        // The summary is printed after the initial destination check and before publishing the JSON.
+        using var stdout = new DirectorySummaryWriter(() => File.WriteAllBytes(target, project));
+        using var stderr = new StringWriter();
+
+        int code = Cli.Run(["directory", input, "--out", target], stdout, stderr);
+
+        Assert.Equal(2, code);
+        Assert.Contains("refusing to replace an Archicad or BIMx file", stderr.ToString());
+        Assert.Equal(project, File.ReadAllBytes(target));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    private sealed class DirectorySummaryWriter(Action beforeFirstLine) : StringWriter
+    {
+        public override void WriteLine(string? value)
+        {
+            if (GetStringBuilder().Length == 0)
+                beforeFirstLine();
+            base.WriteLine(value);
+        }
+    }
+
     [Fact]
     public void OutputReplacesAnExistingFile()
     {

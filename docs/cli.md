@@ -265,6 +265,7 @@ The summary lines are printed before the JSON is written. The JSON is first writ
 named after it with a random suffix and `.tmp`, and then moved over the target. When the write fails the temporary file is
 deleted, the target is left as it was and the exit code is 2. When the input cannot be read, no output file is created.
 `--out` cannot name the input file or replace an existing file with an Archicad or BIMx signature, regardless of extension.
+The command checks the destination again just before moving the JSON into place.
 
 ## Scripting
 
