@@ -6,6 +6,10 @@ API between minor releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `plaio directory --out` refuses to overwrite its input or another file recognised as Archicad or BIMx.
+
 ### Added
 
 - `PlaDocument.BlockIndex` (`PlaBlockIndexInfo`) reports how the block index was built: whether the allocation walk
