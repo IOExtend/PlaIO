@@ -61,6 +61,23 @@ public class CompressedSectionHeaderTests
     }
 
     [Fact]
+    public void ByteScanSkipsManyFramesWithoutRetainingTheirHeaders()
+    {
+        var frame = Synthetic.QuickLzFrame([1], 1, 0x44);
+        var section = Synthetic.QuickLzPool(Enumerable.Repeat((1u, frame), 262144).ToArray());
+        var last = RawBlock(16);
+        var data = Synthetic.Fdb(RawBlock(16), section, last);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var blocks = Scan(data);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal([32L, data.Length - last.Length], blocks.Select(b => b.Offset));
+        // Allow the 1 MiB scan window and ample overhead, but not a list of frame descriptors.
+        Assert.True(allocated < 2 << 20, $"Scan allocated {allocated} bytes.");
+    }
+
+    [Fact]
     public void SectionAtTheEndOfTheFileIsSkipped()
     {
         var first = RawBlock(16);

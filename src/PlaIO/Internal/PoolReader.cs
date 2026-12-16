@@ -46,7 +46,7 @@ internal static class PoolReader
                 long offset = windowStart + from + index;
                 try
                 {
-                    var (range, _) = ReadLayout(stream, length, offset);
+                    var range = ReadLayout(stream, length, offset);
                     pools.Add(range);
                     if (range.End >= windowStart + window.Length)
                     {
@@ -71,7 +71,7 @@ internal static class PoolReader
     {
         try
         {
-            return ReadLayout(stream, length, offset).Range;
+            return ReadLayout(stream, length, offset);
         }
         catch (InvalidDataException)
         {
@@ -81,7 +81,8 @@ internal static class PoolReader
 
     public static byte[] Decode(Stream stream, long length, long offset, long maxDecodedBytes)
     {
-        var (range, frames) = ReadLayout(stream, length, offset);
+        var frames = new List<Frame>();
+        var range = ReadLayout(stream, length, offset, frames.Add);
         if (range.UnpackedSize > maxDecodedBytes)
             throw InvalidPool(offset, $"the pool decodes to {range.UnpackedSize} bytes, past the reader's cap of {maxDecodedBytes}");
         byte[] decoded = new byte[range.UnpackedSize];
@@ -96,7 +97,8 @@ internal static class PoolReader
 
     public static byte[] ReadPrefix(Stream stream, long length, long offset, int size, long maxDecodedBytes)
     {
-        var (range, frames) = ReadLayout(stream, length, offset);
+        var frames = new List<Frame>();
+        var range = ReadLayout(stream, length, offset, frames.Add);
         byte[] prefix = new byte[Math.Min(size, range.UnpackedSize)];
         int written = 0;
         foreach (var frame in frames)
@@ -133,7 +135,7 @@ internal static class PoolReader
         }
     }
 
-    private static (PoolRange Range, List<Frame> Frames) ReadLayout(Stream stream, long length, long offset)
+    private static PoolRange ReadLayout(Stream stream, long length, long offset, Action<Frame>? visit = null)
     {
         if (length - offset < PoolHeaderLength)
             throw InvalidPool(offset, "the pool header is cut short");
@@ -149,7 +151,6 @@ internal static class PoolReader
         if (total > (ulong)Array.MaxLength || count > int.MaxValue || count > (ulong)((length - pos) / MinFrameEntryLength))
             throw InvalidPool(offset, "the declared pool size or frame count is outside the supported bounds");
 
-        var frames = new List<Frame>();
         ulong written = 0;
         Span<byte> entry = stackalloc byte[13];
         for (int index = 0; index < (int)count; index++)
@@ -181,14 +182,14 @@ internal static class PoolReader
             if (compressed ? unpacked > 85L * payloadLength : unpacked != payloadLength)
                 throw InvalidPool(offset, $"frame {index} cannot produce its declared size");
 
-            frames.Add(new Frame(pos + 4 + headerBytes, payloadLength, (int)unpacked, compressed));
+            visit?.Invoke(new Frame(pos + 4 + headerBytes, payloadLength, (int)unpacked, compressed));
             written += unpacked;
             pos += 4 + (long)packed;
         }
 
         if (written != total)
             throw InvalidPool(offset, "the frame sizes do not add up to the declared pool size");
-        return (new PoolRange(offset, pos, (int)total, frames.Count), frames);
+        return new PoolRange(offset, pos, (int)total, (int)count);
     }
 
     private static InvalidDataException InvalidPool(long offset, string reason) =>
