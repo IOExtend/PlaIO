@@ -117,7 +117,8 @@ public class BlockScannerTests
         blocks.Select(b => $"{b.Offset}:{b.Flags:x}:{b.PackedSize}:{b.UnpackedSize}:{b.Mode}:{b.PayloadOffset}").ToList();
 
     /// <summary>Junk (rich in tag bytes) with planted blocks of every mode, odd and even sizes, payloads longer than the
-    /// small windows, so headers straddle window edges.</summary>
+    /// small windows, so headers straddle window edges; some blocks are followed by a compressed section holding a header
+    /// look-alike.</summary>
     private static byte[] RandomContainer(Random random)
     {
         var parts = new List<byte[]> { Synthetic.Header() };
@@ -135,7 +136,19 @@ public class BlockScannerTests
                 unpacked: mode == PlaBlockMode.Raw ? null : (uint)(payload.Length * 2),
                 guid: random.Next(2) == 0 ? Synthetic.RandomGuid(random) : null,
                 extra: random.Next(3) == 0 ? (uint)random.Next() : null));
+            if (random.Next(3) == 0) parts.Add(RandomSection(random));
         }
         return Synthetic.Concat(parts.ToArray());
+    }
+
+    /// <summary>A compressed section whose frame holds a block header, stored or behind control words.</summary>
+    private static byte[] RandomSection(Random random)
+    {
+        var payload = Synthetic.RandomBytes(random, random.Next(0, 200));
+        byte[] content = Synthetic.Concat(Synthetic.RandomBytes(random, random.Next(0, 60)),
+            Synthetic.Block(PlaBlockMode.ZeroMask, payload, ver: 1, unpacked: (uint)payload.Length * 2, guid: Synthetic.RandomGuid(random)));
+        bool literals = random.Next(2) == 0;
+        return Synthetic.QuickLzPool(((uint)content.Length,
+            Synthetic.QuickLzFrame(literals ? Synthetic.QuickLzLiterals(content) : content, content.Length, literals ? (byte)0x47 : (byte)0x46)));
     }
 }

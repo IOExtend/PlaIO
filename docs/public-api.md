@@ -84,9 +84,14 @@ byte scans would accept, or a block header declares a payload past its allocatio
 from the last rule: they can keep the header of the block they replaced, with its old size, and are stepped over.
 When the walk stops, the byte scan builds the rest of the index from
 the end of the walk's last accepted allocation or section, and `BlockIndex.ScanStartOffset` and `WalkStopReason` say so.
+The byte scan steps over a compressed section whose marker and frame headers parse, as the walk does. The first frame
+of a section stores its first literals as they are, so the header of the block that opens the section can be read from
+the file, but its size field and payload are interleaved with QuickLZ control words and match tokens; taking it as a
+block gave mode 1 entries that did not decode to their declared size. The blocks of a section are read from the decoded
+section (`FindCompressedPools`).
 
-On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry the byte scan
-alone reported but the walk does not lies inside a 0xFFDC allocation or a compressed section.
+On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry that a byte
+scan without the section skip reported but the walk does not lies inside a 0xFFDC allocation or a compressed section.
 
 ## Model elements
 

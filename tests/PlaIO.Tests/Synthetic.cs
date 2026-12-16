@@ -203,6 +203,11 @@ internal static class Synthetic
         return result.ToArray();
     }
 
+    /// <summary>A QuickLZ level 1 body that carries <paramref name="plain"/> as literals only: a control word without match
+    /// bits in front of every 31 bytes, so the plain bytes are visible in the body with a control word between them.</summary>
+    public static byte[] QuickLzLiterals(byte[] plain) =>
+        Concat(plain.Chunk(31).Select(chunk => Concat([0, 0, 0, 0x80], chunk)).ToArray());
+
     public static byte[] QuickLzFrame(byte[] body, int size, byte flags)
     {
         int header = (flags & 2) == 0 ? 3 : 9;
