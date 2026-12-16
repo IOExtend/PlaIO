@@ -118,17 +118,22 @@ public class SampleTests(SampleCorpus corpus) : IClassFixture<SampleCorpus>
     [SkippableFact]
     public void EveryZeroMaskBlockDecodesToItsDeclaredSize()
     {
+        int input = 0;
         foreach (var sample in corpus.Fdb)
         {
+            input++;
+            int ordinal = 0;
             foreach (var block in sample.Document.Blocks.Where(b => b.Mode == PlaBlockMode.ZeroMask))
             {
+                ordinal++;
+                string where = $"Input {input}, mode-1 block {ordinal}";
                 try
                 {
-                    Assert.True(sample.Document.ReadPayload(block).Length == block.UnpackedSize, $"{sample.Name}: mode-1 block at 0x{block.Offset:x}");
+                    Assert.True(sample.Document.ReadPayload(block).Length == block.UnpackedSize, $"{where}: decoded size mismatch.");
                 }
-                catch (InvalidDataException e)
+                catch (InvalidDataException)
                 {
-                    Assert.Fail($"{sample.Name}: mode-1 block at 0x{block.Offset:x} does not decode to its declared size: {e.Message}");
+                    Assert.Fail($"{where}: payload did not decode.");
                 }
             }
         }
