@@ -79,16 +79,26 @@ internal static class PoolReader
         }
     }
 
-    internal static List<PlaBlock> ScanStoredBlocks(Stream stream, long length, long offset)
+    internal static List<PlaBlock> ScanStoredBlocks(Stream stream, long length, CompressedPool pool)
     {
-        // Share one window and block limit across frames. Never read a payload through a frame boundary.
         var blocks = new List<PlaBlock>();
         var buffer = new byte[64 * 1024];
-        ReadLayout(stream, length, offset, frame =>
+        long remaining = pool.TotalDecompressed, continuation = 0;
+        ReadLayout(stream, length, pool.Offset, frame =>
         {
-            if (frame.IsCompressed || frame.PayloadLength < FdbFormat.MinBlockHeaderLength) return;
-            var scanner = new BlockScanner(stream, frame.PayloadOffset + frame.PayloadLength);
-            scanner.ScanInto(frame.PayloadOffset, blocks, buffer);
+            // Only unpacked bytes advance the logical block position, never the frame headers.
+            long skip = Math.Min(continuation, frame.UnpackedSize);
+            continuation -= skip;
+            remaining -= frame.UnpackedSize;
+            if (frame.IsCompressed || frame.PayloadLength - skip < FdbFormat.MinBlockHeaderLength) return;
+            long end = frame.PayloadOffset + frame.PayloadLength;
+            var scanner = new BlockScanner(stream, end);
+            scanner.ScanInto(frame.PayloadOffset + skip, blocks, buffer, end + remaining);
+            if (blocks.Count > 0 && blocks[^1].End > end)
+            {
+                continuation = blocks[^1].End - end;
+                blocks.RemoveAt(blocks.Count - 1);
+            }
         });
         return blocks;
     }

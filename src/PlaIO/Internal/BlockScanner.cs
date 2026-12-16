@@ -41,7 +41,7 @@ internal sealed class BlockScanner
         return blocks;
     }
 
-    internal void ScanInto(long startOffset, List<PlaBlock> blocks, byte[] buffer)
+    internal void ScanInto(long startOffset, List<PlaBlock> blocks, byte[] buffer, long? payloadLimit = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(buffer.Length, FdbFormat.MaxBlockHeaderLength + 1);
         long winStart = 0, winEnd = 0;
@@ -87,7 +87,7 @@ internal sealed class BlockScanner
             }
 
             int at = (int)(candidate - winStart);
-            if (BlockHeaderParser.TryParse(buffer.AsSpan(at, (int)(winEnd - candidate)), candidate, _length, out var block))
+            if (BlockHeaderParser.TryParse(buffer.AsSpan(at, (int)(winEnd - candidate)), candidate, payloadLimit ?? _length, out var block))
             {
                 if (blocks.Count == _maxBlocks)
                     throw new InvalidDataException($"More than {_maxBlocks} blocks; reader limit reached.");

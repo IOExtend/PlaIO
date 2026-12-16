@@ -19,8 +19,10 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Lz, true, true)]
     [InlineData(PlaBlockMode.Raw, true, true, false)]
     [InlineData(PlaBlockMode.Raw, true, true, true)]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "nested only")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "nested then asset")]
     public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled, bool mixedPool = false,
-        bool? overCap = null)
+        bool? overCap = null, string? split = null)
     {
         Guid assetClass = new("6faaf82c-c131-4f8b-b1d9-9706144935dd");
         Guid assetId = Guid.NewGuid(), family = Guid.NewGuid(), revision = Guid.NewGuid();
@@ -62,6 +64,12 @@ public partial class ElementReaderTests
             : Open([classes, .. assets]);
 
         var result = doc.ReadEmbeddedLibraryCatalog();
+        if (split == "nested only")
+        {
+            Assert.Empty(result.Parts);
+            Assert.Empty(result.UnreadableAssetOffsets);
+            return;
+        }
         var part = Assert.Single(result.Parts);
         Assert.Equal(assetId, part.AssetGuid);
         Assert.Equal(name, part.Name);
@@ -81,13 +89,21 @@ public partial class ElementReaderTests
 
         PlaDocument UnreadablePool(bool capped)
         {
-            // Only the unrelated block and the complete GSM. The pool itself must be reported as unreadable.
             byte[] stored = Synthetic.Concat(poolBlocks[0], poolBlocks[1]);
-            var frame = Synthetic.QuickLzFrame(stored, stored.Length, 0x46);
-            var pool = capped ? Synthetic.QuickLzPool(((uint)stored.Length, frame))
-                : Synthetic.QuickLzPool(((uint)stored.Length, frame), (1, Synthetic.QuickLzFrame([0], 1, 0x47)));
+            int boundary = stored.Length;
+            if (split is "nested only" or "nested then asset")
+            {
+                var nested = Asset(mode, Guid.NewGuid(), Text(name), "model/vnd.gs-gdl", gsm);
+                var outer = Synthetic.Block(PlaBlockMode.Raw, [1, .. nested], ver: 1, kind: 42);
+                boundary = outer.Length - nested.Length;
+                stored = split == "nested only" ? outer : Synthetic.Concat(outer, assets[0]);
+            }
+            byte[][] chunks = boundary == stored.Length ? [stored] : [stored[..boundary], stored[boundary..]];
+            var frames = chunks.Select(bytes => ((uint)bytes.Length, Synthetic.QuickLzFrame(bytes, bytes.Length, 0x46))).ToList();
+            if (!capped) frames.Add((1, Synthetic.QuickLzFrame([0], 1, 0x47)));
+            var pool = Synthetic.QuickLzPool(frames.ToArray());
             byte[] data = Synthetic.Fdb(classes, pool);
-            if (capped)
+            if (capped && split != "nested only")
             {
                 using var limited = PlaDocument.Open(new MemoryStream(data), leaveOpen: false,
                     options: new PlaReaderOptions { MaxDecodedPoolBytes = 1 });

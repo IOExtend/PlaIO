@@ -389,7 +389,7 @@ public sealed class PlaDocument : IDisposable
         return PoolReader.Decode(_stream, Length, offset, _options.MaxDecodedPoolBytes);
     }
 
-    internal List<PlaBlock> ScanStoredPoolBlocks(long offset) => PoolReader.ScanStoredBlocks(_stream, Length, offset);
+    internal List<PlaBlock> ScanStoredPoolBlocks(CompressedPool pool) => PoolReader.ScanStoredBlocks(_stream, Length, pool);
 
     internal long MaxDecodedPoolBytes => _options.MaxDecodedPoolBytes;
 

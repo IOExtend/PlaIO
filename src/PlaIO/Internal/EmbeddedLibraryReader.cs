@@ -35,7 +35,7 @@ internal static class EmbeddedLibraryReader
             {
                 bool hasAsset = first != index;
                 long remaining = document.MaxDecodedPoolBytes;
-                foreach (var block in document.ScanStoredPoolBlocks(pool.Offset).Where(IsAsset))
+                foreach (var block in document.ScanStoredPoolBlocks(pool).Where(IsAsset))
                 {
                     hasAsset = true;
                     long cost = Math.Max(block.PackedSize, block.UnpackedSize);
