@@ -21,6 +21,11 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Raw, true, true, true)]
     [InlineData(PlaBlockMode.Raw, true, true, true, "nested only")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "nested then asset")]
+    [InlineData(PlaBlockMode.Raw, true, true, false, "padding")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "padding")]
+    [InlineData(PlaBlockMode.Raw, true, true, false, "gsm")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "gsm")]
+    [InlineData(PlaBlockMode.Raw, true, true, false, "missing tail")]
     public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled, bool mixedPool = false,
         bool? overCap = null, string? split = null)
     {
@@ -64,6 +69,12 @@ public partial class ElementReaderTests
             : Open([classes, .. assets]);
 
         var result = doc.ReadEmbeddedLibraryCatalog();
+        if (split == "missing tail")
+        {
+            Assert.Empty(result.Parts);
+            Assert.Equal(Assert.Single(doc.FindCompressedPools()).Offset, Assert.Single(result.UnreadableAssetOffsets));
+            return;
+        }
         if (split == "nested only")
         {
             Assert.Empty(result.Parts);
@@ -91,6 +102,8 @@ public partial class ElementReaderTests
         {
             byte[] stored = Synthetic.Concat(poolBlocks[0], poolBlocks[1]);
             int boundary = stored.Length;
+            if (split == "padding") boundary -= 16;
+            if (split is "gsm" or "missing tail") boundary -= 64;
             if (split is "nested only" or "nested then asset")
             {
                 var nested = Asset(mode, Guid.NewGuid(), Text(name), "model/vnd.gs-gdl", gsm);
@@ -98,8 +111,10 @@ public partial class ElementReaderTests
                 boundary = outer.Length - nested.Length;
                 stored = split == "nested only" ? outer : Synthetic.Concat(outer, assets[0]);
             }
-            byte[][] chunks = boundary == stored.Length ? [stored] : [stored[..boundary], stored[boundary..]];
+            byte[][] chunks = split == "gsm" ? [stored[..boundary], stored[boundary..^3], stored[^3..]]
+                : boundary == stored.Length ? [stored] : [stored[..boundary], stored[boundary..]];
             var frames = chunks.Select(bytes => ((uint)bytes.Length, Synthetic.QuickLzFrame(bytes, bytes.Length, 0x46))).ToList();
+            if (split == "missing tail") frames[1] = (64, Synthetic.QuickLzFrame([0], 64, 0x47));
             if (!capped) frames.Add((1, Synthetic.QuickLzFrame([0], 1, 0x47)));
             var pool = Synthetic.QuickLzPool(frames.ToArray());
             byte[] data = Synthetic.Fdb(classes, pool);
@@ -128,6 +143,7 @@ public partial class ElementReaderTests
             Assert.True(assetClass.TryWriteBytes(record));
             BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(35), (uint)fields.Length);
             byte[] body = Synthetic.Concat(record, fields);
+            if (split == "padding") body = Synthetic.Concat(body, new byte[16]);
             var packed = storage switch
             {
                 PlaBlockMode.Lz => Synthetic.QuickLzFrame(body, body.Length, 0x46),

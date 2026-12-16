@@ -79,28 +79,49 @@ internal static class PoolReader
         }
     }
 
-    internal static List<PlaBlock> ScanStoredBlocks(Stream stream, long length, CompressedPool pool)
+    internal static void ReadStoredBlocks(Stream stream, long length, CompressedPool pool,
+        Func<PlaBlock, bool> select, Action<PlaBlock, byte[]> visit)
     {
         var blocks = new List<PlaBlock>();
         var buffer = new byte[64 * 1024];
         long remaining = pool.TotalDecompressed, continuation = 0;
+        byte[]? pending = null;
         ReadLayout(stream, length, pool.Offset, frame =>
         {
             // Only unpacked bytes advance the logical block position, never the frame headers.
             long skip = Math.Min(continuation, frame.UnpackedSize);
+            // A compressed continuation prevents recovery, but its logical extent is still known.
+            if (frame.IsCompressed) pending = null;
+            if (pending is not null)
+            {
+                var tail = pending.AsSpan(pending.Length - (int)continuation, (int)skip);
+                StreamReads.ReadExactlyAt(stream, frame.PayloadOffset, tail, "a stored block continuation");
+                if (skip == continuation)
+                {
+                    visit(blocks[^1], pending);
+                    pending = null;
+                }
+            }
             continuation -= skip;
             remaining -= frame.UnpackedSize;
             if (frame.IsCompressed || frame.PayloadLength - skip < FdbFormat.MinBlockHeaderLength) return;
             long end = frame.PayloadOffset + frame.PayloadLength;
             var scanner = new BlockScanner(stream, end);
+            int first = blocks.Count;
+            // Headers must fit this frame. Validate declared payload lengths against the whole pool.
             scanner.ScanInto(frame.PayloadOffset + skip, blocks, buffer, end + remaining);
-            if (blocks.Count > 0 && blocks[^1].End > end)
+            for (int i = first; i < blocks.Count; i++)
             {
-                continuation = blocks[^1].End - end;
-                blocks.RemoveAt(blocks.Count - 1);
+                var block = blocks[i];
+                continuation = Math.Max(0, block.End - end);
+                if (!select(block)) continue;
+                var packed = new byte[block.PackedSize];
+                var head = packed.AsSpan(0, packed.Length - (int)continuation);
+                StreamReads.ReadExactlyAt(stream, block.PayloadOffset, head, "a stored block payload");
+                if (continuation == 0) visit(block, packed);
+                else pending = packed;
             }
         });
-        return blocks;
     }
 
     public static byte[] Decode(Stream stream, long length, long offset, long maxDecodedBytes)

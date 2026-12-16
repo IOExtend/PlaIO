@@ -35,31 +35,22 @@ internal static class EmbeddedLibraryReader
             {
                 bool hasAsset = first != index;
                 long remaining = document.MaxDecodedPoolBytes;
-                foreach (var block in document.ScanStoredPoolBlocks(pool).Where(IsAsset))
+                document.ReadStoredPoolBlocks(pool, block =>
                 {
+                    if (!IsAsset(block)) return false;
                     hasAsset = true;
                     long cost = Math.Max(block.PackedSize, block.UnpackedSize);
-                    if (cost > remaining) continue;
+                    if (cost > remaining) return false;
                     remaining -= cost;
-                    ReadStandalone(block, pool.Offset);
-                }
+                    return true;
+                }, (block, packed) => ReadPooled(block, packed, pool.Offset));
                 if (hasAsset || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
                 continue;
             }
 
             using var stream = new MemoryStream(decoded, writable: false);
             foreach (var block in new BlockScanner(stream, decoded.Length).Scan(startOffset: 0).Where(IsAsset))
-            {
-                var packed = decoded.AsSpan((int)block.PayloadOffset, (int)block.PackedSize);
-                try
-                {
-                    ReadPart(ReadPooledPayload(block, packed), block.Guid!.Value, pool.Offset);
-                }
-                catch (InvalidDataException)
-                {
-                    unreadable.Add(pool.Offset);
-                }
-            }
+                ReadPooled(block, decoded, pool.Offset, (int)block.PayloadOffset);
         }
         while (index < standalone.Length) ReadStandalone(standalone[index++]);
         return new(parts.AsReadOnly(), unreadable.ToList().AsReadOnly());
@@ -81,15 +72,29 @@ internal static class EmbeddedLibraryReader
             }
         }
 
-        void ReadStandalone(PlaBlock block, long? poolOffset = null)
+        void ReadPooled(PlaBlock block, byte[] source, long offset, int start = 0)
         {
             try
             {
-                ReadPart(document.ReadDirectoryPayload(block), block.Guid!.Value, poolOffset ?? block.Offset);
+                var body = block.Mode == PlaBlockMode.Raw && start == 0 ? source
+                    : ReadPooledPayload(block, source.AsSpan(start, (int)block.PackedSize));
+                ReadPart(body, block.Guid!.Value, offset);
             }
             catch (InvalidDataException)
             {
-                unreadable.Add(poolOffset ?? block.Offset);
+                unreadable.Add(offset);
+            }
+        }
+
+        void ReadStandalone(PlaBlock block)
+        {
+            try
+            {
+                ReadPart(document.ReadDirectoryPayload(block), block.Guid!.Value, block.Offset);
+            }
+            catch (InvalidDataException)
+            {
+                unreadable.Add(block.Offset);
             }
         }
 
