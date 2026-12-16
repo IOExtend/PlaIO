@@ -53,6 +53,10 @@ internal static class FdbFormat
     /// <summary>Reader limit, not a format fact: the most blocks one index may hold.</summary>
     public const int MaxBlocks = 1 << 20;
 
+    /// <summary>Reader limit, not a format fact: the most bytes the byte scan reads in one scan to check candidates whose end
+    /// no structure confirms. Candidates after that are accepted on their header alone.</summary>
+    public const long MaxScanLookaheadBytes = 256L << 20;
+
     /// <summary>Reader limit, not a format fact: the largest .bimx cover image that is read into memory.</summary>
     public const long MaxCoverLength = 64L << 20;
 

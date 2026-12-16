@@ -79,8 +79,8 @@ After the 32-byte header the container is a sequence of 16-byte allocation units
 - Any other unit is a gap unit and is skipped.
 
 The walk stops early when the bytes do not follow this layout: an allocation or section runs past the end of the file, a
-section does not parse, the file does not end on a unit boundary, a gap unit contains a block header or pool marker the
-byte scans would accept, or a block header declares a payload past its allocation. Allocations of kind 0xFFDC are exempt
+section does not parse, the file does not end on a unit boundary, a gap unit contains a block header or pool marker that
+parses, or a block header declares a payload past its allocation. Allocations of kind 0xFFDC are exempt
 from the last rule: they can keep the header of the block they replaced, with its old size, and are stepped over.
 When the walk stops, the byte scan builds the rest of the index from
 the end of the walk's last accepted allocation or section, and `BlockIndex.ScanStartOffset` and `WalkStopReason` say so.
@@ -89,6 +89,22 @@ of a section stores its first literals as they are, so the header of the block t
 the file, but its size field and payload are interleaved with QuickLZ control words and match tokens; taking it as a
 block gave mode 1 entries that did not decode to their declared size. The blocks of a section are read from the decoded
 section (`FindCompressedPools`).
+
+The byte scan takes a header that parses (known tag, version 0 or 1, flags marker, size class that matches the packed
+size, payload inside the data, unpacked size within the limits above) and continues at the end of its payload, so a header
+inside the payload of an accepted block is never looked at. It adds one structural rule, because header-like bytes also
+occur in junk and in blocks whose header the reader does not parse: two blocks never overlap, and a block never ends beyond
+the block that holds it. A header is rejected when a block starts inside its extent and ends after it, the header's end
+is not confirmed, and the end of that other block is. An end is confirmed when a block header, an allocation header or a
+compressed-section marker starts there or at the next 16-byte unit boundary, or when no further header fits in the data.
+A false header whose payload swallows the start of a real chain is dropped, and the chain is found again from the next
+byte. The scan reads the payload of a header with an unconfirmed end to check this, at most 256 MiB per scan (a reader
+limit); after that, headers are taken on their bytes alone. The u32 at +2 and the unit alignment are not checked by the
+scan: it runs where the bytes do not follow the layout, so real blocks there can break both.
+
+The scan cannot tell a header-like run from a real block when no confirmed block contradicts it: inside the payload of a
+block whose header the reader does not parse, in junk, or when its payload ends exactly where the next structure starts.
+Such entries stay in the index. Rejected headers are never listed in `Blocks`.
 
 On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry that a byte
 scan without the section skip reported but the walk does not lies inside a 0xFFDC allocation or a compressed section.

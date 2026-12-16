@@ -12,6 +12,10 @@ API between minor releases.
   inside compressed sections for blocks. These entries were the mode 1 blocks that did not decode to their declared
   size on real files (about 0.6 percent of the mode 1 entries of a byte-scan-only index); `ReadPayload` threw
   `InvalidDataException` for them and `PlaStream.SkippedBlocks` listed them.
+- The byte scan that builds the block index where the allocation walk stops no longer indexes a header look-alike whose
+  payload would swallow real blocks: a header whose end is not confirmed by a following structure is rejected when a
+  confirmed block starts inside it and ends after it. The scan reads the payload of such a header, within a reader limit
+  of 256 MiB per scan. A header-like run that nothing contradicts is still indexed; see Limitations in the README.
 - `plaio directory --out` refuses to overwrite its input or another file recognised as Archicad or BIMx.
 
 ### Added

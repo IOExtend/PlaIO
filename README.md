@@ -227,8 +227,9 @@ included in the repository. Files from other versions are not tested.
 - The block index is built by walking the 16-byte allocation units from offset 32. No block map stored in the file is
   known, so completeness is not claimed. Blocks inside compressed sections are not listed, and allocations whose header
   the reader does not parse are stepped over. Where the walk stops early (`PlaDocument.BlockIndex`), the rest of the
-  index comes from a byte scan, which skips compressed sections but can take another byte run for a block header, so that
-  part may contain false entries.
+  index comes from a byte scan, which skips compressed sections and rejects a header whose payload would swallow a
+  confirmed block that starts inside it (see [Block index](docs/public-api.md#block-index)) but cannot tell a header-like
+  byte run from a real block when nothing contradicts it, so that part may still contain false entries.
 - A false entry of the byte scan that looks like a mode 1 block may not decode to its declared size, and `ReadPayload`
   throws `InvalidDataException` for it. Earlier versions took header-like bytes inside compressed sections for blocks;
   these were the mode 1 entries that did not decode on real files, and the byte scan no longer takes them. On the files
