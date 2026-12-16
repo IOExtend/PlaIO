@@ -21,6 +21,8 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Raw, true, true, true)]
     [InlineData(PlaBlockMode.Raw, true, true, true, "nested only")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "nested then asset")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "outer header")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "asset header")]
     [InlineData(PlaBlockMode.Raw, true, true, false, "padding")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "padding")]
     [InlineData(PlaBlockMode.Raw, true, true, false, "gsm")]
@@ -102,13 +104,15 @@ public partial class ElementReaderTests
         {
             byte[] stored = Synthetic.Concat(poolBlocks[0], poolBlocks[1]);
             int boundary = stored.Length;
+            if (split == "asset header") boundary = poolBlocks[0].Length + 11 + 16 + 2;
             if (split == "padding") boundary -= 16;
             if (split is "gsm" or "missing tail") boundary -= 64;
-            if (split is "nested only" or "nested then asset")
+            if (split is "nested only" or "nested then asset" or "outer header")
             {
                 var nested = Asset(mode, Guid.NewGuid(), Text(name), "model/vnd.gs-gdl", gsm);
-                var outer = Synthetic.Block(PlaBlockMode.Raw, [1, .. nested], ver: 1, kind: 42);
+                var outer = Synthetic.Block(PlaBlockMode.Raw, [1, .. nested], ver: 1, kind: 42, extra: 0);
                 boundary = outer.Length - nested.Length;
+                if (split == "outer header") boundary -= 5; // Extra field and first payload byte.
                 stored = split == "nested only" ? outer : Synthetic.Concat(outer, assets[0]);
             }
             byte[][] chunks = split == "gsm" ? [stored[..boundary], stored[boundary..^3], stored[^3..]]
@@ -150,7 +154,8 @@ public partial class ElementReaderTests
                 PlaBlockMode.ZeroMask => Synthetic.ZeroMask(body),
                 _ => body,
             };
-            return Synthetic.Block(storage, packed, ver: 1, unpacked: (uint)body.Length, guid: id, kind: assetKind);
+            return Synthetic.Block(storage, packed, ver: 1, unpacked: (uint)body.Length, guid: id, kind: assetKind,
+                extra: split == "asset header" ? 0u : null);
         }
 
         static byte[] Text(string value)

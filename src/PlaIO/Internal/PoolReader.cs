@@ -84,44 +84,92 @@ internal static class PoolReader
     {
         var blocks = new List<PlaBlock>();
         var buffer = new byte[64 * 1024];
-        long remaining = pool.TotalDecompressed, continuation = 0;
-        byte[]? pending = null;
+        using var run = new FrameStream(stream);
+        long start = 0, next = 0;
         ReadLayout(stream, length, pool.Offset, frame =>
         {
-            // Only unpacked bytes advance the logical block position, never the frame headers.
-            long skip = Math.Min(continuation, frame.UnpackedSize);
-            // A compressed continuation prevents recovery, but its logical extent is still known.
-            if (frame.IsCompressed) pending = null;
-            if (pending is not null)
+            if (frame.UnpackedSize == 0) return;
+            if (frame.IsCompressed)
             {
-                var tail = pending.AsSpan(pending.Length - (int)continuation, (int)skip);
-                StreamReads.ReadExactlyAt(stream, frame.PayloadOffset, tail, "a stored block continuation");
-                if (skip == continuation)
-                {
-                    visit(blocks[^1], pending);
-                    pending = null;
-                }
+                ScanRun();
+                start += run.Length + frame.UnpackedSize;
+                run.Clear();
+                return;
             }
-            continuation -= skip;
-            remaining -= frame.UnpackedSize;
-            if (frame.IsCompressed || frame.PayloadLength - skip < FdbFormat.MinBlockHeaderLength) return;
-            long end = frame.PayloadOffset + frame.PayloadLength;
-            var scanner = new BlockScanner(stream, end);
+            run.Append(frame);
+        });
+        ScanRun();
+
+        void ScanRun()
+        {
+            if (next >= start + run.Length) return;
             int first = blocks.Count;
-            // Headers must fit this frame. Validate declared payload lengths against the whole pool.
-            scanner.ScanInto(frame.PayloadOffset + skip, blocks, buffer, end + remaining);
+            var scanner = new BlockScanner(run, run.Length);
+            scanner.ScanInto(Math.Max(0, next - start), blocks, buffer, pool.TotalDecompressed - start);
             for (int i = first; i < blocks.Count; i++)
             {
                 var block = blocks[i];
-                continuation = Math.Max(0, block.End - end);
-                if (!select(block)) continue;
+                next = start + block.End;
+                if (!select(block) || block.End > run.Length) continue;
                 var packed = new byte[block.PackedSize];
-                var head = packed.AsSpan(0, packed.Length - (int)continuation);
-                StreamReads.ReadExactlyAt(stream, block.PayloadOffset, head, "a stored block payload");
-                if (continuation == 0) visit(block, packed);
-                else pending = packed;
+                StreamReads.ReadExactlyAt(run, block.PayloadOffset, packed, "a pool block payload");
+                visit(block, packed);
             }
-        });
+        }
+    }
+
+    // Expose consecutive frame bodies as one seekable range without copying the entire stored pool.
+    private sealed class FrameStream(Stream source) : Stream
+    {
+        private readonly List<(long Start, Frame Frame)> _frames = [];
+        private long _length;
+
+        public void Append(Frame frame)
+        {
+            _frames.Add((_length, frame));
+            _length += frame.UnpackedSize;
+        }
+
+        public void Clear()
+        {
+            _frames.Clear();
+            Position = _length = 0;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (Position >= Length || buffer.IsEmpty) return 0;
+            int low = 0, high = _frames.Count;
+            while (low + 1 < high)
+            {
+                int mid = low + (high - low) / 2;
+                if (_frames[mid].Start <= Position) low = mid;
+                else high = mid;
+            }
+            var (start, frame) = _frames[low];
+            int offset = (int)(Position - start);
+            int count = Math.Min(buffer.Length, frame.UnpackedSize - offset);
+            StreamReads.ReadExactlyAt(source, frame.PayloadOffset + offset, buffer[..count], "a stored pool frame");
+            Position += count;
+            return count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => Position + offset,
+            SeekOrigin.End => Length + offset,
+            _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+        };
+        public override long Position { get; set; }
+        public override long Length => _length;
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     public static byte[] Decode(Stream stream, long length, long offset, long maxDecodedBytes)
