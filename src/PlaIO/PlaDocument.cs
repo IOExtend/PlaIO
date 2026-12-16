@@ -389,6 +389,11 @@ public sealed class PlaDocument : IDisposable
         return PoolReader.Decode(_stream, Length, offset, _options.MaxDecodedPoolBytes);
     }
 
+    internal void ReadStoredPoolBlocks(CompressedPool pool, Func<PlaBlock, bool> select, Action<PlaBlock, byte[]> visit) =>
+        PoolReader.ReadStoredBlocks(_stream, Length, pool, _options.MaxDecodedPoolBytes, select, visit);
+
+    internal long MaxDecodedPoolBytes => _options.MaxDecodedPoolBytes;
+
     internal byte[] ReadPoolPrefix(long offset, int size) =>
         PoolReader.ReadPrefix(_stream, Length, offset, size, _options.MaxDecodedPoolBytes);
 

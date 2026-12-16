@@ -14,7 +14,8 @@ document for [IOViewer](https://github.com/IOExtend/IOViewer) and coordination t
 - Indexes the `BL` and `DY` blocks of the container by walking its 16-byte allocation units, without loading the whole
   file; where the bytes do not follow that layout, a byte scan indexes the rest.
 - Decodes block payloads stored raw (mode 0), with zero masks (mode 1), or with LZ compression (mode 2).
-  Some mode 1 blocks in real files do not decode (see [Limitations](#limitations)).
+  An entry that does not decode to its declared size makes `ReadPayload` throw `InvalidDataException` (see
+  [Limitations](#limitations)).
 - Searches raw blocks for object directories (30-byte records of class number, position, count and object GUID).
 - Reads the object class GUID table and lists recognized model elements with their GUIDs, type and basic parameters
   where available. See [element coverage](https://github.com/IOExtend/PlaIO/blob/main/docs/public-api.md#model-elements).
@@ -226,10 +227,13 @@ included in the repository. Files from other versions are not tested.
 - The block index is built by walking the 16-byte allocation units from offset 32. No block map stored in the file is
   known, so completeness is not claimed. Blocks inside compressed sections are not listed, and allocations whose header
   the reader does not parse are stepped over. Where the walk stops early (`PlaDocument.BlockIndex`), the rest of the
-  index comes from a byte scan, which can take a byte run for a block header, so that part may contain false entries.
-- In files indexed by the byte scan alone, a small share of mode 1 blocks did not decode to its declared size, and
-  `ReadPayload` throws `InvalidDataException` for them. On the files checked with the allocation walk every indexed mode 1
-  block decodes, but that is not verified for all files.
+  index comes from a byte scan, which skips compressed sections but can take another byte run for a block header, so that
+  part may contain false entries.
+- A false entry of the byte scan that looks like a mode 1 block may not decode to its declared size, and `ReadPayload`
+  throws `InvalidDataException` for it. Earlier versions took header-like bytes inside compressed sections for blocks;
+  these were the mode 1 entries that did not decode on real files, and the byte scan no longer takes them. On the files
+  checked every indexed mode 1 block decodes, through the allocation walk and through the byte scan alone, but that is
+  not verified for all files.
 - Object directories are searched in raw (mode 0) blocks only, at most one per block. The record run that is found is an
   estimate and can be shorter than the real directory.
 - Of a `.bimx` file only the cover image is read.

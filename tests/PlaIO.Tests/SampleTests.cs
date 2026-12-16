@@ -116,24 +116,26 @@ public class SampleTests(SampleCorpus corpus) : IClassFixture<SampleCorpus>
     }
 
     [SkippableFact]
-    public void NearlyEveryZeroMaskBlockDecodesToItsDeclaredSize()
+    public void EveryZeroMaskBlockDecodesToItsDeclaredSize()
     {
+        int input = 0;
         foreach (var sample in corpus.Fdb)
         {
-            int total = 0, decoded = 0;
+            input++;
+            int ordinal = 0;
             foreach (var block in sample.Document.Blocks.Where(b => b.Mode == PlaBlockMode.ZeroMask))
             {
-                total++;
+                ordinal++;
+                string where = $"Input {input}, mode-1 block {ordinal}";
                 try
                 {
-                    if (sample.Document.ReadPayload(block).Length == block.UnpackedSize) decoded++;
+                    Assert.True(sample.Document.ReadPayload(block).Length == block.UnpackedSize, $"{where}: decoded size mismatch.");
                 }
                 catch (InvalidDataException)
                 {
-                    // Counted as not decoded; any other exception fails the test.
+                    Assert.Fail($"{where}: payload did not decode.");
                 }
             }
-            Assert.True(total > 0 && decoded >= 0.99 * total, $"{sample.Name}: {decoded} of {total} mode-1 blocks decode");
         }
     }
 

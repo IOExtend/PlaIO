@@ -46,7 +46,7 @@ internal static class PoolReader
                 long offset = windowStart + from + index;
                 try
                 {
-                    var (range, _) = ReadLayout(stream, length, offset);
+                    var range = ReadLayout(stream, length, offset);
                     pools.Add(range);
                     if (range.End >= windowStart + window.Length)
                     {
@@ -71,7 +71,7 @@ internal static class PoolReader
     {
         try
         {
-            return ReadLayout(stream, length, offset).Range;
+            return ReadLayout(stream, length, offset);
         }
         catch (InvalidDataException)
         {
@@ -79,9 +79,125 @@ internal static class PoolReader
         }
     }
 
+    internal static void ReadStoredBlocks(Stream stream, long length, CompressedPool pool, long maxDecodedBytes,
+        Func<PlaBlock, bool> select, Action<PlaBlock, byte[]> visit)
+    {
+        var blocks = new List<PlaBlock>();
+        var buffer = new byte[64 * 1024];
+        using var run = new FrameStream(stream);
+        long start = 0, next = 0;
+        ReadLayout(stream, length, pool.Offset, frame =>
+        {
+            // Resume only if a known payload spans the entire gap. Otherwise the next
+            // frame could start inside a block whose header we could not read.
+            if (frame.UnpackedSize == 0 || next < start) return;
+            if (!frame.IsCompressed)
+            {
+                run.Append(frame);
+                return;
+            }
+
+            if (frame.UnpackedSize <= maxDecodedBytes)
+            {
+                maxDecodedBytes -= frame.UnpackedSize;
+                var decoded = new byte[frame.UnpackedSize];
+                try
+                {
+                    DecodeFrame(stream, frame, decoded);
+                    run.Append(frame, decoded);
+                    return;
+                }
+                catch (InvalidDataException)
+                {
+                    // The readable prefix can still contain complete blocks.
+                }
+            }
+
+            ScanRun();
+            start += run.Length + frame.UnpackedSize;
+            run.Clear();
+        });
+        ScanRun();
+
+        void ScanRun()
+        {
+            if (next < start || next >= start + run.Length) return;
+            int first = blocks.Count;
+            var scanner = new BlockScanner(run, run.Length);
+            scanner.ScanInto(next - start, blocks, buffer, pool.TotalDecompressed - start);
+            for (int i = first; i < blocks.Count; i++)
+            {
+                var block = blocks[i];
+                next = start + block.End;
+                if (!select(block) || block.End > run.Length) continue;
+                var packed = new byte[block.PackedSize];
+                StreamReads.ReadExactlyAt(run, block.PayloadOffset, packed, "a pool block payload");
+                visit(block, packed);
+            }
+        }
+    }
+
+    // Expose consecutive frame bodies as one seekable range without copying the entire stored pool.
+    private sealed class FrameStream(Stream source) : Stream
+    {
+        private readonly List<(long Start, Frame Frame, byte[]? Decoded)> _frames = [];
+        private long _length;
+
+        public void Append(Frame frame, byte[]? decoded = null)
+        {
+            _frames.Add((_length, frame, decoded));
+            _length += frame.UnpackedSize;
+        }
+
+        public void Clear()
+        {
+            _frames.Clear();
+            Position = _length = 0;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (Position >= Length || buffer.IsEmpty) return 0;
+            int low = 0, high = _frames.Count;
+            while (low + 1 < high)
+            {
+                int mid = low + (high - low) / 2;
+                if (_frames[mid].Start <= Position) low = mid;
+                else high = mid;
+            }
+            var (start, frame, decoded) = _frames[low];
+            int offset = (int)(Position - start);
+            int count = Math.Min(buffer.Length, frame.UnpackedSize - offset);
+            if (decoded is null)
+                StreamReads.ReadExactlyAt(source, frame.PayloadOffset + offset, buffer[..count], "a stored pool frame");
+            else
+                decoded.AsSpan(offset, count).CopyTo(buffer);
+            Position += count;
+            return count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => Position + offset,
+            SeekOrigin.End => Length + offset,
+            _ => throw new ArgumentOutOfRangeException(nameof(origin)),
+        };
+        public override long Position { get; set; }
+        public override long Length => _length;
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     public static byte[] Decode(Stream stream, long length, long offset, long maxDecodedBytes)
     {
-        var (range, frames) = ReadLayout(stream, length, offset);
+        var frames = new List<Frame>();
+        var range = ReadLayout(stream, length, offset, frames.Add);
         if (range.UnpackedSize > maxDecodedBytes)
             throw InvalidPool(offset, $"the pool decodes to {range.UnpackedSize} bytes, past the reader's cap of {maxDecodedBytes}");
         byte[] decoded = new byte[range.UnpackedSize];
@@ -96,7 +212,8 @@ internal static class PoolReader
 
     public static byte[] ReadPrefix(Stream stream, long length, long offset, int size, long maxDecodedBytes)
     {
-        var (range, frames) = ReadLayout(stream, length, offset);
+        var frames = new List<Frame>();
+        var range = ReadLayout(stream, length, offset, frames.Add);
         byte[] prefix = new byte[Math.Min(size, range.UnpackedSize)];
         int written = 0;
         foreach (var frame in frames)
@@ -133,7 +250,7 @@ internal static class PoolReader
         }
     }
 
-    private static (PoolRange Range, List<Frame> Frames) ReadLayout(Stream stream, long length, long offset)
+    private static PoolRange ReadLayout(Stream stream, long length, long offset, Action<Frame>? visit = null)
     {
         if (length - offset < PoolHeaderLength)
             throw InvalidPool(offset, "the pool header is cut short");
@@ -149,7 +266,6 @@ internal static class PoolReader
         if (total > (ulong)Array.MaxLength || count > int.MaxValue || count > (ulong)((length - pos) / MinFrameEntryLength))
             throw InvalidPool(offset, "the declared pool size or frame count is outside the supported bounds");
 
-        var frames = new List<Frame>();
         ulong written = 0;
         Span<byte> entry = stackalloc byte[13];
         for (int index = 0; index < (int)count; index++)
@@ -181,14 +297,14 @@ internal static class PoolReader
             if (compressed ? unpacked > 85L * payloadLength : unpacked != payloadLength)
                 throw InvalidPool(offset, $"frame {index} cannot produce its declared size");
 
-            frames.Add(new Frame(pos + 4 + headerBytes, payloadLength, (int)unpacked, compressed));
+            visit?.Invoke(new Frame(pos + 4 + headerBytes, payloadLength, (int)unpacked, compressed));
             written += unpacked;
             pos += 4 + (long)packed;
         }
 
         if (written != total)
             throw InvalidPool(offset, "the frame sizes do not add up to the declared pool size");
-        return (new PoolRange(offset, pos, (int)total, frames.Count), frames);
+        return new PoolRange(offset, pos, (int)total, (int)count);
     }
 
     private static InvalidDataException InvalidPool(long offset, string reason) =>

@@ -8,6 +8,10 @@ API between minor releases.
 
 ### Fixed
 
+- The byte scan that indexes the rest of a file after the allocation walk stops no longer takes header-like bytes
+  inside compressed sections for blocks. These entries were the mode 1 blocks that did not decode to their declared
+  size on real files (about 0.6 percent of the mode 1 entries of a byte-scan-only index); `ReadPayload` threw
+  `InvalidDataException` for them and `PlaStream.SkippedBlocks` listed them.
 - `plaio directory --out` refuses to overwrite its input or another file recognised as Archicad or BIMx.
 
 ### Added

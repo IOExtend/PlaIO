@@ -33,24 +33,24 @@ internal static class EmbeddedLibraryReader
             }
             catch (InvalidDataException)
             {
-                if (first != index || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
-                for (int i = first; i < index; i++) ReadStandalone(standalone[i]);
+                bool hasAsset = first != index;
+                long remaining = document.MaxDecodedPoolBytes;
+                document.ReadStoredPoolBlocks(pool, block =>
+                {
+                    if (!IsAsset(block)) return false;
+                    hasAsset = true;
+                    long cost = Math.Max(block.PackedSize, block.UnpackedSize);
+                    if (cost > remaining) return false;
+                    remaining -= cost;
+                    return true;
+                }, (block, packed) => ReadPooled(block, packed, pool.Offset));
+                if (hasAsset || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
                 continue;
             }
-            // A physical index can see blocks through stored frames, even when their headers or payloads span frames.
+
             using var stream = new MemoryStream(decoded, writable: false);
             foreach (var block in new BlockScanner(stream, decoded.Length).Scan(startOffset: 0).Where(IsAsset))
-            {
-                var packed = decoded.AsSpan((int)block.PayloadOffset, (int)block.PackedSize);
-                try
-                {
-                    ReadPart(ReadPooledPayload(block, packed), block.Guid!.Value, pool.Offset);
-                }
-                catch (InvalidDataException)
-                {
-                    unreadable.Add(pool.Offset);
-                }
-            }
+                ReadPooled(block, decoded, pool.Offset, (int)block.PayloadOffset);
         }
         while (index < standalone.Length) ReadStandalone(standalone[index++]);
         return new(parts.AsReadOnly(), unreadable.ToList().AsReadOnly());
@@ -69,6 +69,20 @@ internal static class EmbeddedLibraryReader
             {
                 // No indexed asset points to this pool, so its contents cannot identify it as an asset pool.
                 return false;
+            }
+        }
+
+        void ReadPooled(PlaBlock block, byte[] source, long offset, int start = 0)
+        {
+            try
+            {
+                var body = block.Mode == PlaBlockMode.Raw && start == 0 ? source
+                    : ReadPooledPayload(block, source.AsSpan(start, (int)block.PackedSize));
+                ReadPart(body, block.Guid!.Value, offset);
+            }
+            catch (InvalidDataException)
+            {
+                unreadable.Add(offset);
             }
         }
 

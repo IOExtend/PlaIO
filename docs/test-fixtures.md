@@ -27,7 +27,7 @@ every file of the kind must have.
 | `EveryFdbIndexIsOrderedAndInsideTheFile` | `.pla` or `.pln` files |
 | `FdbSamplesHaveRawAndZeroMaskBlocksAndSomeHaveLzBlocks` | `.pla` or `.pln` files |
 | `EveryRawBlockDecodesToItsDeclaredSize` | `.pla` or `.pln` files |
-| `NearlyEveryZeroMaskBlockDecodesToItsDeclaredSize` | `.pla` or `.pln` files |
+| `EveryZeroMaskBlockDecodesToItsDeclaredSize` | `.pla` or `.pln` files |
 | `ReadingAnLzBlockThrowsNotSupported` | `.pla` or `.pln` files |
 | `EveryFdbSampleHasADirectoryOfMostlyAbuttingExtents` | `.pla` or `.pln` files |
 | `EveryBimxCoverIsACompletePng` | `.bimx` files |

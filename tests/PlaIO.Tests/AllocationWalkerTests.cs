@@ -110,7 +110,8 @@ public class AllocationWalkerTests
         long sectionOffset = 32 + first.Length;
         long lookAlikeOffset = sectionOffset + 32 + 4 + 9 + 3;
 
-        Assert.Contains(Scan(data), b => b.Offset == lookAlikeOffset);
+        // The byte scan skips the section like the walk does, so it takes no entry from its bytes.
+        Assert.DoesNotContain(Scan(data), b => b.Offset == lookAlikeOffset);
 
         using var document = Open(data);
         Assert.True(document.BlockIndex.IsComplete);
