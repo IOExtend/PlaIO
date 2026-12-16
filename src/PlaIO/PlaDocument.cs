@@ -390,7 +390,7 @@ public sealed class PlaDocument : IDisposable
     }
 
     internal void ReadStoredPoolBlocks(CompressedPool pool, Func<PlaBlock, bool> select, Action<PlaBlock, byte[]> visit) =>
-        PoolReader.ReadStoredBlocks(_stream, Length, pool, select, visit);
+        PoolReader.ReadStoredBlocks(_stream, Length, pool, _options.MaxDecodedPoolBytes, select, visit);
 
     internal long MaxDecodedPoolBytes => _options.MaxDecodedPoolBytes;
 

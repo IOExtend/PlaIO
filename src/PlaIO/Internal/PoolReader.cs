@@ -79,7 +79,7 @@ internal static class PoolReader
         }
     }
 
-    internal static void ReadStoredBlocks(Stream stream, long length, CompressedPool pool,
+    internal static void ReadStoredBlocks(Stream stream, long length, CompressedPool pool, long maxDecodedBytes,
         Func<PlaBlock, bool> select, Action<PlaBlock, byte[]> visit)
     {
         var blocks = new List<PlaBlock>();
@@ -88,24 +88,43 @@ internal static class PoolReader
         long start = 0, next = 0;
         ReadLayout(stream, length, pool.Offset, frame =>
         {
-            if (frame.UnpackedSize == 0) return;
-            if (frame.IsCompressed)
+            // Resume only if a known payload spans the entire gap. Otherwise the next
+            // frame could start inside a block whose header we could not read.
+            if (frame.UnpackedSize == 0 || next < start) return;
+            if (!frame.IsCompressed)
             {
-                ScanRun();
-                start += run.Length + frame.UnpackedSize;
-                run.Clear();
+                run.Append(frame);
                 return;
             }
-            run.Append(frame);
+
+            if (frame.UnpackedSize <= maxDecodedBytes)
+            {
+                maxDecodedBytes -= frame.UnpackedSize;
+                var decoded = new byte[frame.UnpackedSize];
+                try
+                {
+                    DecodeFrame(stream, frame, decoded);
+                    run.Append(frame, decoded);
+                    return;
+                }
+                catch (InvalidDataException)
+                {
+                    // The readable prefix can still contain complete blocks.
+                }
+            }
+
+            ScanRun();
+            start += run.Length + frame.UnpackedSize;
+            run.Clear();
         });
         ScanRun();
 
         void ScanRun()
         {
-            if (next >= start + run.Length) return;
+            if (next < start || next >= start + run.Length) return;
             int first = blocks.Count;
             var scanner = new BlockScanner(run, run.Length);
-            scanner.ScanInto(Math.Max(0, next - start), blocks, buffer, pool.TotalDecompressed - start);
+            scanner.ScanInto(next - start, blocks, buffer, pool.TotalDecompressed - start);
             for (int i = first; i < blocks.Count; i++)
             {
                 var block = blocks[i];
@@ -121,12 +140,12 @@ internal static class PoolReader
     // Expose consecutive frame bodies as one seekable range without copying the entire stored pool.
     private sealed class FrameStream(Stream source) : Stream
     {
-        private readonly List<(long Start, Frame Frame)> _frames = [];
+        private readonly List<(long Start, Frame Frame, byte[]? Decoded)> _frames = [];
         private long _length;
 
-        public void Append(Frame frame)
+        public void Append(Frame frame, byte[]? decoded = null)
         {
-            _frames.Add((_length, frame));
+            _frames.Add((_length, frame, decoded));
             _length += frame.UnpackedSize;
         }
 
@@ -146,10 +165,13 @@ internal static class PoolReader
                 if (_frames[mid].Start <= Position) low = mid;
                 else high = mid;
             }
-            var (start, frame) = _frames[low];
+            var (start, frame, decoded) = _frames[low];
             int offset = (int)(Position - start);
             int count = Math.Min(buffer.Length, frame.UnpackedSize - offset);
-            StreamReads.ReadExactlyAt(source, frame.PayloadOffset + offset, buffer[..count], "a stored pool frame");
+            if (decoded is null)
+                StreamReads.ReadExactlyAt(source, frame.PayloadOffset + offset, buffer[..count], "a stored pool frame");
+            else
+                decoded.AsSpan(offset, count).CopyTo(buffer);
             Position += count;
             return count;
         }

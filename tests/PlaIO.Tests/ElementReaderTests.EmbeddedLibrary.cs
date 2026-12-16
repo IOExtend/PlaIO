@@ -23,6 +23,11 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Raw, true, true, true, "nested then asset")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "outer header")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "asset header")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "compressed nested only")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "compressed then asset")]
+    [InlineData(PlaBlockMode.Raw, true, true, false, "unknown boundary")]
+    [InlineData(PlaBlockMode.Raw, true, true, false, "compressed padding")]
+    [InlineData(PlaBlockMode.Raw, true, true, true, "compressed padding")]
     [InlineData(PlaBlockMode.Raw, true, true, false, "padding")]
     [InlineData(PlaBlockMode.Raw, true, true, true, "padding")]
     [InlineData(PlaBlockMode.Raw, true, true, false, "gsm")]
@@ -77,7 +82,7 @@ public partial class ElementReaderTests
             Assert.Equal(Assert.Single(doc.FindCompressedPools()).Offset, Assert.Single(result.UnreadableAssetOffsets));
             return;
         }
-        if (split == "nested only")
+        if (split is "nested only" or "compressed nested only" or "unknown boundary")
         {
             Assert.Empty(result.Parts);
             Assert.Empty(result.UnreadableAssetOffsets);
@@ -105,30 +110,43 @@ public partial class ElementReaderTests
             byte[] stored = Synthetic.Concat(poolBlocks[0], poolBlocks[1]);
             int boundary = stored.Length;
             if (split == "asset header") boundary = poolBlocks[0].Length + 11 + 16 + 2;
-            if (split == "padding") boundary -= 16;
+            if (split is "padding" or "compressed padding") boundary -= 16;
             if (split is "gsm" or "missing tail") boundary -= 64;
-            if (split is "nested only" or "nested then asset" or "outer header")
+            if (split is "nested only" or "nested then asset" or "outer header" or
+                "compressed nested only" or "compressed then asset" or "unknown boundary")
             {
                 var nested = Asset(mode, Guid.NewGuid(), Text(name), "model/vnd.gs-gdl", gsm);
-                var outer = Synthetic.Block(PlaBlockMode.Raw, [1, .. nested], ver: 1, kind: 42, extra: 0);
+                var outer = Synthetic.Block(PlaBlockMode.Raw, [1, .. nested], ver: 1, kind: 42,
+                    extra: split == "outer header" ? 0u : null);
                 boundary = outer.Length - nested.Length;
                 if (split == "outer header") boundary -= 5; // Extra field and first payload byte.
-                stored = split == "nested only" ? outer : Synthetic.Concat(outer, assets[0]);
+                stored = split is "nested only" or "compressed nested only" or "unknown boundary"
+                    ? outer : Synthetic.Concat(outer, assets[0]);
             }
             byte[][] chunks = split == "gsm" ? [stored[..boundary], stored[boundary..^3], stored[^3..]]
                 : boundary == stored.Length ? [stored] : [stored[..boundary], stored[boundary..]];
             var frames = chunks.Select(bytes => ((uint)bytes.Length, Synthetic.QuickLzFrame(bytes, bytes.Length, 0x46))).ToList();
+            if (split is "compressed nested only" or "compressed then asset" or "compressed padding")
+            {
+                int index = split == "compressed padding" ? 1 : 0;
+                byte[] bytes = chunks[index];
+                frames[index] = ((uint)bytes.Length, Synthetic.QuickLzFrame(Synthetic.QuickLzLiterals(bytes), bytes.Length, 0x47));
+            }
+            if (split == "unknown boundary") frames[0] = ((uint)boundary, Synthetic.QuickLzFrame([0], boundary, 0x47));
             if (split == "missing tail") frames[1] = (64, Synthetic.QuickLzFrame([0], 64, 0x47));
             if (!capped) frames.Add((1, Synthetic.QuickLzFrame([0], 1, 0x47)));
             var pool = Synthetic.QuickLzPool(frames.ToArray());
             byte[] data = Synthetic.Fdb(classes, pool);
-            if (capped && split != "nested only")
+            if (capped)
             {
                 using var limited = PlaDocument.Open(new MemoryStream(data), leaveOpen: false,
                     options: new PlaReaderOptions { MaxDecodedPoolBytes = 1 });
                 var catalog = limited.ReadEmbeddedLibraryCatalog();
                 Assert.Empty(catalog.Parts);
-                Assert.Equal(Assert.Single(limited.FindCompressedPools()).Offset, Assert.Single(catalog.UnreadableAssetOffsets));
+                if (split is "nested only" or "compressed nested only" or "compressed then asset")
+                    Assert.Empty(catalog.UnreadableAssetOffsets);
+                else
+                    Assert.Equal(Assert.Single(limited.FindCompressedPools()).Offset, Assert.Single(catalog.UnreadableAssetOffsets));
             }
             var options = capped ? new PlaReaderOptions { MaxDecodedPoolBytes = stored.Length - 1 } : PlaReaderOptions.Default;
             var document = PlaDocument.Open(new MemoryStream(data), leaveOpen: false, options: options);
@@ -147,7 +165,7 @@ public partial class ElementReaderTests
             Assert.True(assetClass.TryWriteBytes(record));
             BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(35), (uint)fields.Length);
             byte[] body = Synthetic.Concat(record, fields);
-            if (split == "padding") body = Synthetic.Concat(body, new byte[16]);
+            if (split is "padding" or "compressed padding") body = Synthetic.Concat(body, new byte[16]);
             var packed = storage switch
             {
                 PlaBlockMode.Lz => Synthetic.QuickLzFrame(body, body.Length, 0x46),
