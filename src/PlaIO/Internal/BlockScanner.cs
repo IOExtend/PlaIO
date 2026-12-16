@@ -37,7 +37,13 @@ internal sealed class BlockScanner
     public List<PlaBlock> Scan(long startOffset = FdbFormat.FirstBlockOffset)
     {
         var blocks = new List<PlaBlock>();
-        var buffer = new byte[_windowSize + FdbFormat.MaxBlockHeaderLength];
+        ScanInto(startOffset, blocks, new byte[_windowSize + FdbFormat.MaxBlockHeaderLength]);
+        return blocks;
+    }
+
+    internal void ScanInto(long startOffset, List<PlaBlock> blocks, byte[] buffer)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(buffer.Length, FdbFormat.MaxBlockHeaderLength + 1);
         long winStart = 0, winEnd = 0;
         long pos = startOffset;
         // The next "BL", "DY" and compressed-section marker at or after pos in the current window (searchEnd when there is none);
@@ -93,6 +99,5 @@ internal sealed class BlockScanner
                 pos = candidate + 1;
             }
         }
-        return blocks;
     }
 }

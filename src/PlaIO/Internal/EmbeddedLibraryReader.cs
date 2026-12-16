@@ -33,11 +33,20 @@ internal static class EmbeddedLibraryReader
             }
             catch (InvalidDataException)
             {
-                if (first != index || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
-                for (int i = first; i < index; i++) ReadStandalone(standalone[i]);
+                bool hasAsset = first != index;
+                long remaining = document.MaxDecodedPoolBytes;
+                foreach (var block in document.ScanStoredPoolBlocks(pool.Offset).Where(IsAsset))
+                {
+                    hasAsset = true;
+                    long cost = Math.Max(block.PackedSize, block.UnpackedSize);
+                    if (cost > remaining) continue;
+                    remaining -= cost;
+                    ReadStandalone(block, pool.Offset);
+                }
+                if (hasAsset || StartsWithAsset(pool)) unreadable.Add(pool.Offset);
                 continue;
             }
-            // A physical index can see blocks through stored frames, even when their headers or payloads span frames.
+
             using var stream = new MemoryStream(decoded, writable: false);
             foreach (var block in new BlockScanner(stream, decoded.Length).Scan(startOffset: 0).Where(IsAsset))
             {
@@ -72,15 +81,15 @@ internal static class EmbeddedLibraryReader
             }
         }
 
-        void ReadStandalone(PlaBlock block)
+        void ReadStandalone(PlaBlock block, long? poolOffset = null)
         {
             try
             {
-                ReadPart(document.ReadDirectoryPayload(block), block.Guid!.Value, block.Offset);
+                ReadPart(document.ReadDirectoryPayload(block), block.Guid!.Value, poolOffset ?? block.Offset);
             }
             catch (InvalidDataException)
             {
-                unreadable.Add(block.Offset);
+                unreadable.Add(poolOffset ?? block.Offset);
             }
         }
 

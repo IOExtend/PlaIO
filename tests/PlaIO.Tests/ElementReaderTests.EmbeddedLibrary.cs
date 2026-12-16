@@ -17,7 +17,10 @@ public partial class ElementReaderTests
     [InlineData(PlaBlockMode.Raw, true, true)]
     [InlineData(PlaBlockMode.ZeroMask, true, true)]
     [InlineData(PlaBlockMode.Lz, true, true)]
-    public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled, bool mixedPool = false)
+    [InlineData(PlaBlockMode.Raw, true, true, false)]
+    [InlineData(PlaBlockMode.Raw, true, true, true)]
+    public void ReadsValidatedEmbeddedLibraryAssets(PlaBlockMode mode, bool pooled, bool mixedPool = false,
+        bool? overCap = null)
     {
         Guid assetClass = new("6faaf82c-c131-4f8b-b1d9-9706144935dd");
         Guid assetId = Guid.NewGuid(), family = Guid.NewGuid(), revision = Guid.NewGuid();
@@ -53,7 +56,7 @@ public partial class ElementReaderTests
         ];
         byte[] classes = ClassTable((assetKind, assetClass));
         byte[][] poolBlocks = mixedPool ? [Synthetic.Block(PlaBlockMode.Raw, [1, 2, 3], ver: 1, kind: 42), .. assets] : assets;
-        using var doc = pooled
+        using var doc = overCap is bool capped ? UnreadablePool(capped) : pooled
             ? Open(classes, Synthetic.QuickLzPool(poolBlocks.SelectMany(block => new[] { block[..1], block[1..^3], block[^3..] })
                 .Select(part => ((uint)part.Length, Synthetic.QuickLzFrame(part, part.Length, 0x46))).ToArray()))
             : Open([classes, .. assets]);
@@ -74,6 +77,29 @@ public partial class ElementReaderTests
         {
             Assert.Equal(doc.Blocks.Where(b => b.Guid == invalidId || b.Guid == shortId || b.Guid == invalidTextId).Select(b => b.Offset),
                 result.UnreadableAssetOffsets);
+        }
+
+        PlaDocument UnreadablePool(bool capped)
+        {
+            // Only the unrelated block and the complete GSM. The pool itself must be reported as unreadable.
+            byte[] stored = Synthetic.Concat(poolBlocks[0], poolBlocks[1]);
+            var frame = Synthetic.QuickLzFrame(stored, stored.Length, 0x46);
+            var pool = capped ? Synthetic.QuickLzPool(((uint)stored.Length, frame))
+                : Synthetic.QuickLzPool(((uint)stored.Length, frame), (1, Synthetic.QuickLzFrame([0], 1, 0x47)));
+            byte[] data = Synthetic.Fdb(classes, pool);
+            if (capped)
+            {
+                using var limited = PlaDocument.Open(new MemoryStream(data), leaveOpen: false,
+                    options: new PlaReaderOptions { MaxDecodedPoolBytes = 1 });
+                var catalog = limited.ReadEmbeddedLibraryCatalog();
+                Assert.Empty(catalog.Parts);
+                Assert.Equal(Assert.Single(limited.FindCompressedPools()).Offset, Assert.Single(catalog.UnreadableAssetOffsets));
+            }
+            var options = capped ? new PlaReaderOptions { MaxDecodedPoolBytes = stored.Length - 1 } : PlaReaderOptions.Default;
+            var document = PlaDocument.Open(new MemoryStream(data), leaveOpen: false, options: options);
+            Assert.False(document.BlockIndex.IsComplete);
+            Assert.Throws<InvalidDataException>(Assert.Single(document.FindCompressedPools()).Decode);
+            return document;
         }
 
         byte[] Asset(PlaBlockMode storage, Guid id, byte[] title, string mediaType, byte[] content)
