@@ -21,8 +21,8 @@ internal static class FdbFormat
     public const int UnitSize = 16;
 
     /// <summary>The block kind of free allocations: released space that can still hold the header, size included, and bytes
-    /// of the block it replaced. The walk steps over a 0xFFDC allocation whose header does not fit it; one whose header
-    /// fits is indexed like any block.</summary>
+    /// of the block it replaced. The walk steps over a 0xFFDC allocation whose header does not fit it, and so does the byte
+    /// scan when the allocation's end is confirmed; one whose header fits is indexed like any block.</summary>
     public const ushort FreeKind = 0xFFDC;
 
     public const ushort TagBL = 0x4C42;

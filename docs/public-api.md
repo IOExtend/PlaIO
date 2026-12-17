@@ -92,19 +92,32 @@ section (`FindCompressedPools`).
 
 The byte scan takes a header that parses (known tag, version 0 or 1, flags marker, size class that matches the packed
 size, payload inside the data, unpacked size within the limits above) and continues at the end of its payload, so a header
-inside the payload of an accepted block is never looked at. It adds one structural rule, because header-like bytes also
-occur in junk and in blocks whose header the reader does not parse: two blocks never overlap, and a block never ends beyond
-the block that holds it. A header is rejected when a block starts inside its extent and ends after it, the header's end
-is not confirmed, and the end of that other block is. An end is confirmed when a block header, an allocation header or a
-compressed-section marker starts there or at the next 16-byte unit boundary, or when no further header fits in the data.
-A false header whose payload swallows the start of a real chain is dropped, and the chain is found again from the next
-byte. The scan reads the payload of a header with an unconfirmed end to check this, at most 256 MiB per scan (a reader
-limit); after that, headers are taken on their bytes alone. The u32 at +2 and the unit alignment are not checked by the
-scan: it runs where the bytes do not follow the layout, so real blocks there can break both.
+inside the payload of an accepted block is never looked at. Header-like bytes also occur in free allocations, in junk and
+in blocks whose header the reader does not parse, so the scan adds two structural rules:
 
-The scan cannot tell a header-like run from a real block when no confirmed block contradicts it: inside the payload of a
-block whose header the reader does not parse, in junk, or when its payload ends exactly where the next structure starts.
-Such entries stay in the index. Rejected headers are never listed in `Blocks`.
+- **Free allocations.** An allocation of kind 0xFFDC is released space that keeps stale bytes of the block it replaced,
+  header-like bytes included. As the walk does, the scan steps over a 0xFFDC allocation whose header does not fit it, by
+  its unit count, so nothing inside is taken. It does so only when the allocation lies inside the data and a block header,
+  an allocation header or a compressed-section marker starts at its end (or no further header fits), so a unit count that
+  does not hold where the layout is broken is never followed over real blocks. A 0xFFDC header that fits its allocation is
+  taken like any block, as in the walk.
+- **Extent.** Two blocks never overlap, and a block never ends beyond the block that holds it. A header is rejected when a
+  block starts inside its extent and ends after it, the header's end is not confirmed, and the end of that other block is.
+  An end is confirmed when a block header, an allocation header or a compressed-section marker starts there or at the next
+  16-byte unit boundary, or when no further header fits in the data. A false header whose payload swallows the start of a
+  real chain is dropped, and the chain is found again from the next byte. The scan reads the payload of a header with an
+  unconfirmed end to check this, at most 256 MiB per scan (a reader limit); after that, headers are taken on their bytes
+  alone.
+
+Apart from the unit count of a free allocation, the u32 at +2 and the unit alignment of a candidate block are not checked
+by the scan: it runs where the bytes do not follow the layout (a walk that stopped at a block whose payload outruns its
+allocation, for instance), so real blocks there can break both.
+
+Neither rule can tell a header-like run from a real block when nothing contradicts it. These entries stay in the index, and
+a flag such as 0x10 (its meaning is not documented) on one of them stays unexplained: a header-like run in the padding
+between the end of a block's payload and the end of its allocation, inside an allocation of another kind whose header the
+reader does not parse, inside a free allocation whose end no structure confirms, in junk, and a header whose payload ends
+exactly where the next structure starts. The walk does not take them. Rejected headers are never listed in `Blocks`.
 
 On the public sample files checked, the walk covers the whole file, ends on a unit boundary, and every entry that a byte
 scan without the section skip reported but the walk does not lies inside a 0xFFDC allocation or a compressed section.

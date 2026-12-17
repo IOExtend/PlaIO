@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using PlaIO.Model;
 
@@ -27,6 +28,13 @@ internal readonly record struct RejectedBlock(PlaBlock Candidate, string Reason)
 /// the reader's plausibility limits. They cost nothing to check and reject most random byte runs.</description></item>
 /// <item><description><b>Payload skipping</b>: once a block is accepted the scan continues at the end of its payload, so a
 /// header inside the payload of an accepted block is never looked at.</description></item>
+/// <item><description><b>Free allocations</b>: a free allocation (kind <see cref="FdbFormat.FreeKind"/>) is released space
+/// that keeps stale bytes of the block it replaced, so header-like bytes inside it are not blocks. The walk steps over such
+/// an allocation by its unit count; so does the scan, for one that <see cref="AllocationWalker.StartsAllocation"/> accepts
+/// and whose header does not fit the allocation (the walk does not index it either). This is the one place where the scan
+/// trusts the u32 at +2, so it does so only when the allocation lies inside the data and its end is confirmed (as below):
+/// where the layout does not hold, the unit count of a free header is then not followed over real blocks. A free header
+/// that does fit its allocation is taken like any block, as the walk does.</description></item>
 /// <item><description><b>Extent rule</b> (continuity): two blocks never overlap, and a block never ends beyond the block
 /// that holds it. When a candidate's extent (header and payload) is <i>crossed</i> by another block, that starts inside
 /// it and ends after it, at least one of the two is false. Of the two, the candidate that is <i>confirmed</i> by
@@ -38,14 +46,17 @@ internal readonly record struct RejectedBlock(PlaBlock Candidate, string Reason)
 /// check reads the candidate's payload, and only for candidates that are not confirmed; the bytes read are capped by
 /// <see cref="FdbFormat.MaxScanLookaheadBytes"/>.</description></item>
 /// </list>
-/// <para><b>Not used.</b> The u32 at +2 (the allocation length in units) and the 16-byte alignment are not checked: they are
-/// what <see cref="AllocationWalker"/> uses, and this scan runs exactly where those bytes do not follow that layout (and on
-/// decoded pools whose layout is not known), so real blocks there can break them. No block map stored in the file is
-/// known, so there is no stored index to compare with.</para>
-/// <para><b>Remaining ambiguity.</b> A header-like run that crosses no confirmed block cannot be told from a real block by
-/// its bytes: for example inside the payload of a real block whose own header this reader does not parse, or one
-/// whose extent ends exactly where the next structure starts. Such an entry stays in the index (see the README limitations).
-/// Rejected candidates are listed in <see cref="Rejected"/>.</para>
+/// <para><b>Not used.</b> The u32 at +2 (the allocation length in units) and the 16-byte alignment of a candidate block are
+/// not checked: they are what <see cref="AllocationWalker"/> uses, and this scan runs exactly where those bytes do not
+/// follow that layout (and on decoded pools whose layout is not known), so real blocks there can break them. A walk that
+/// stopped at a block whose payload outruns its allocation is such a case. No block map stored in the file is known, so
+/// there is no stored index to compare with.</para>
+/// <para><b>Remaining ambiguity.</b> A header-like run that crosses no confirmed block, and lies in no free allocation the
+/// scan can step over, cannot be told from a real block by its bytes: for example inside the payload of a real block whose
+/// own header this reader does not parse, in junk or in the padding after a payload, inside an allocation whose header is
+/// not a free one, in a free allocation whose end no structure confirms, or whose extent ends exactly where the next
+/// structure starts. Such an entry stays in the index (see the README limitations). Rejected candidates are listed in
+/// <see cref="Rejected"/>.</para>
 /// </remarks>
 internal sealed class BlockScanner
 {
@@ -147,7 +158,14 @@ internal sealed class BlockScanner
             }
 
             int at = (int)(candidate - _windowStart);
-            if (BlockHeaderParser.TryParse(buffer.AsSpan(at, (int)(_windowEnd - candidate)), candidate, payloadLimit ?? _length, out var block))
+            var head = buffer.AsSpan(at, (int)(_windowEnd - candidate));
+            if (TryGetFreeAllocationEnd(head, candidate, out long freeEnd))
+            {
+                pos = freeEnd;
+                continue;
+            }
+
+            if (BlockHeaderParser.TryParse(head, candidate, payloadLimit ?? _length, out var block))
             {
                 if (IsContradicted(block, out var crossing))
                 {
@@ -171,6 +189,23 @@ internal sealed class BlockScanner
     {
         RejectedCount++;
         if (_rejected.Count < MaxRecordedRejections) _rejected.Add(new RejectedBlock(candidate, reason));
+    }
+
+    /// <summary>Whether the bytes at <paramref name="offset"/> start a free allocation the scan steps over, and where it
+    /// ends. Free allocations keep stale bytes of the block they replaced, and the walk never reads inside one. The
+    /// conditions are the walk's (an allocation header, kind <see cref="FdbFormat.FreeKind"/>, a header that does not fit
+    /// the allocation) plus two that the walk gets from the unit grid: the allocation lies inside the data, and its end is
+    /// confirmed, so a unit count that does not hold here is not followed over real blocks.</summary>
+    private bool TryGetFreeAllocationEnd(ReadOnlySpan<byte> head, long offset, out long end)
+    {
+        end = 0;
+        if (!AllocationWalker.StartsAllocation(head) || BinaryPrimitives.ReadUInt16LittleEndian(head[6..]) != FdbFormat.FreeKind)
+            return false;
+        long allocation = (long)BinaryPrimitives.ReadUInt32LittleEndian(head[2..]) * FdbFormat.UnitSize;
+        if (allocation > _length - offset) return false;
+        end = offset + allocation;
+        // As in the walk, the header is read from the allocation only.
+        return !BlockHeaderParser.TryParse(head[..(int)Math.Min(head.Length, allocation)], offset, end, out _) && IsConfirmed(end);
     }
 
     /// <summary>The extent rule: the candidate is rejected when nothing confirms its end and a confirmed block crosses it.</summary>
