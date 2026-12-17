@@ -65,10 +65,9 @@ internal sealed class AllocationWalker
                 return Stop(offset, $"the file does not end on a {FdbFormat.UnitSize}-byte unit");
 
             var unit = Peek(offset, FdbFormat.UnitSize);
-            ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(unit);
             uint units = BinaryPrimitives.ReadUInt32LittleEndian(unit[2..]);
             ushort kind = BinaryPrimitives.ReadUInt16LittleEndian(unit[6..]);
-            if ((tag == FdbFormat.TagBL || tag == FdbFormat.TagDY) && unit[8] == 1 && units != 0)
+            if (StartsAllocation(unit))
             {
                 if (units > (ulong)(_length - offset) / FdbFormat.UnitSize)
                     return Stop(offset, $"the block at 0x{offset:x} declares {units} units, past the end of the file");
@@ -118,6 +117,15 @@ internal sealed class AllocationWalker
         }
 
         return new AllocationWalk(blocks, sections, gapUnits, unparsed, null, null) { ResumeOffset = offset };
+    }
+
+    /// <summary>Whether <paramref name="unit"/> (at least one 16-byte unit) starts an allocation: a <c>BL</c> or <c>DY</c> tag,
+    /// 1 at byte 8 and a non-zero u32 at +2. Whether the header parses is a separate question.</summary>
+    internal static bool StartsAllocation(ReadOnlySpan<byte> unit)
+    {
+        if (unit.Length < FdbFormat.UnitSize) return false;
+        ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(unit);
+        return (tag == FdbFormat.TagBL || tag == FdbFormat.TagDY) && unit[8] == 1 && BinaryPrimitives.ReadUInt32LittleEndian(unit[2..]) != 0;
     }
 
     /// <summary>Checks whether the older scans would find a block or pool starting in this gap unit.</summary>

@@ -62,11 +62,14 @@ public class AllocationWalkerTests
     {
         var stale = Synthetic.Block(PlaBlockMode.Raw, new byte[40], ver: 1, guid: Guid.NewGuid());
         var first = Raw(16);
-        var data = Synthetic.Fdb(first, FreeAllocation(Synthetic.Concat(new byte[5], stale, new byte[7])), Raw(24));
+        var free = FreeAllocation(Synthetic.Concat(new byte[5], stale, new byte[7]));
+        var last = Raw(24);
+        var data = Synthetic.Fdb(first, free, last);
         long staleOffset = 32 + first.Length + 16 + 5;
 
-        // The byte scan does not parse the free header, moves on one byte at a time and takes the stale header.
-        Assert.Contains(Scan(data), b => b.Offset == staleOffset);
+        // The byte scan steps over the free allocation as the walk does: its end is where the next block starts, so the
+        // unit count is not followed over anything real, and the stale header inside is not taken.
+        Assert.Equal([32L, 32 + first.Length + free.Length], Scan(data).Select(b => b.Offset));
 
         using var document = Open(data);
         Assert.True(document.BlockIndex.IsComplete);
@@ -87,9 +90,9 @@ public class AllocationWalkerTests
         var data = Synthetic.Fdb(free, next, Synthetic.GapUnits(30));
         long nextOffset = 32 + free.Length;
 
+        // The byte scan steps over the free allocation like the walk, so the real block behind the stale header is kept.
         var scanned = Scan(data);
-        Assert.Equal(32, Assert.Single(scanned).Offset);
-        Assert.DoesNotContain(scanned, b => b.Offset == nextOffset);
+        Assert.Equal(nextOffset, Assert.Single(scanned).Offset);
 
         using var document = Open(data);
         Assert.Equal(1, document.BlockIndex.UnparsedAllocations);

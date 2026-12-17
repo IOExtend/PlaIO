@@ -21,8 +21,8 @@ internal static class FdbFormat
     public const int UnitSize = 16;
 
     /// <summary>The block kind of free allocations: released space that can still hold the header, size included, and bytes
-    /// of the block it replaced. The walk steps over a 0xFFDC allocation whose header does not fit it; one whose header
-    /// fits is indexed like any block.</summary>
+    /// of the block it replaced. The walk steps over a 0xFFDC allocation whose header does not fit it, and so does the byte
+    /// scan when the allocation's end is confirmed; one whose header fits is indexed like any block.</summary>
     public const ushort FreeKind = 0xFFDC;
 
     public const ushort TagBL = 0x4C42;
@@ -52,6 +52,10 @@ internal static class FdbFormat
 
     /// <summary>Reader limit, not a format fact: the most blocks one index may hold.</summary>
     public const int MaxBlocks = 1 << 20;
+
+    /// <summary>Reader limit, not a format fact: the most bytes the byte scan reads in one scan to check candidates whose end
+    /// no structure confirms. Candidates after that are accepted on their header alone.</summary>
+    public const long MaxScanLookaheadBytes = 256L << 20;
 
     /// <summary>Reader limit, not a format fact: the largest .bimx cover image that is read into memory.</summary>
     public const long MaxCoverLength = 64L << 20;
