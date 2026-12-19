@@ -1,5 +1,7 @@
 ![PlaIO](https://raw.githubusercontent.com/IOExtend/PlaIO/main/docs/images/plaio-banner.png)
 
+[![NuGet downloads for all PlaIO packages](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FIOExtend%2F.github%2Fnuget-stats%2Fdownloads.json&query=%24.totals.PlaIO&label=NuGet%20downloads&style=flat-square&color=EC4899&logo=nuget)](https://github.com/IOExtend/.github/blob/nuget-stats/README.md#plaio)
+
 PlaIO is a pure managed .NET library and command line tool that reads the container of Archicad project files (`.pla`,
 `.pln`) and the cover image of BIMx files (`.bimx`) directly from disk, without Archicad and without native dependencies.
 
