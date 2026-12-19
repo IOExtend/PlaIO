@@ -6,6 +6,8 @@ API between minor releases.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Fixed
 
 - The byte scan that indexes the rest of a file after the allocation walk stops no longer takes header-like bytes
