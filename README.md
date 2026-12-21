@@ -231,9 +231,9 @@ included in the repository. Files from other versions are not tested.
   the reader does not parse are stepped over. Where the walk stops early (`PlaDocument.BlockIndex`), the rest of the
   index comes from a byte scan, which skips compressed sections, steps over free allocations (kind 0xFFDC) whose end is
   confirmed, and rejects a header whose payload would swallow a confirmed block that starts inside it (see
-  [Block index](docs/public-api.md#block-index)). It cannot tell a header-like byte run from a real block when none of
-  these applies, for example in the padding after a block's payload or in junk, so that part may still contain false
-  entries.
+  [Block index](https://github.com/IOExtend/PlaIO/blob/main/docs/public-api.md#block-index)). It cannot tell a
+  header-like byte run from a real block when none of these applies, for example in the padding after a block's payload
+  or in junk, so that part may still contain false entries.
 - A false entry of the byte scan that looks like a mode 1 block may not decode to its declared size, and `ReadPayload`
   throws `InvalidDataException` for it. Earlier versions took header-like bytes inside compressed sections for blocks;
   these were the mode 1 entries that did not decode on real files, and the byte scan no longer takes them. On the files
