@@ -24,7 +24,19 @@ jobs:
             8.0.x
       - run: dotnet restore PlaIO.slnx
       - run: dotnet build PlaIO.slnx -c Release --no-restore
-      - run: dotnet test PlaIO.slnx -c Release --no-build
+      - name: Test with coverage
+        run: dotnet test PlaIO.slnx -c Release --no-build --collect "XPlat Code Coverage" --results-directory coverage
+      - name: Generate coverage report
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.6.3
+          reportgenerator -reports:"coverage/**/coverage.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;MarkdownSummaryGithub;Cobertura"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.os }}
+          path: |
+            coverage-report/**
+            coverage/**/coverage.cobertura.xml
+          if-no-files-found: error
       - run: dotnet pack PlaIO.slnx -c Release --no-build -o artifacts
         if: matrix.os == 'windows-latest'
       - uses: actions/upload-artifact@v7
@@ -45,4 +57,16 @@ jobs:
             8.0.x
       - run: dotnet restore PlaIO.slnx
       - run: dotnet build PlaIO.slnx -c Release --no-restore
-      - run: dotnet test PlaIO.slnx -c Release --no-build
+      - name: Test with coverage
+        run: dotnet test PlaIO.slnx -c Release --no-build --collect "XPlat Code Coverage" --results-directory coverage
+      - name: Generate coverage report
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.6.3
+          reportgenerator -reports:"coverage/**/coverage.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;MarkdownSummaryGithub;Cobertura"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-linux
+          path: |
+            coverage-report/**
+            coverage/**/coverage.cobertura.xml
+          if-no-files-found: error

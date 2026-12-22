@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PlaIO\PlaIO.csproj" />
+    <InternalsVisibleTo Include="PlaIO.Tests" />
   </ItemGroup>
 
 </Project>

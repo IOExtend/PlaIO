@@ -23,8 +23,9 @@ It is referenced by every project with `PrivateAssets` all, so it is not a depen
 
 ## Test packages
 
-Microsoft.NET.Test.Sdk, xunit and xunit.runner.visualstudio are pinned to exact versions in `Directory.Packages.props`.
-They are referenced only by `tests/PlaIO.Tests`, which is not packed.
+Microsoft.NET.Test.Sdk, xunit, xunit.runner.visualstudio and coverlet.collector are pinned to exact versions in
+`Directory.Packages.props`. They are referenced only by `tests/PlaIO.Tests`, which is not packed. coverlet.collector
+provides the cross-platform `XPlat Code Coverage` collector that CI runs `dotnet test` with.
 
 ## Auditing
 
