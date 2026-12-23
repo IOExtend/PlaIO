@@ -200,6 +200,100 @@ public class PlaSceneReaderTests
         }
     }
 
+    [Fact]
+    public void KeepsNativeHostedElementIdentityKeysThroughSceneJson()
+    {
+        var fixture = ElementReaderTests.HostedElementsFixture(true, reciprocal: 1, invalidDimensions: 0, placementCase: 1);
+        using var scope = TempContainer("hosted.pln", fixture.File);
+        var original = PlaSceneReader.Read(scope.Path).Document;
+        foreach (var scene in new[] { original, SceneJson.Read(SceneJson.Write(original)) })
+        {
+            Assert.Empty(scene.Validate());
+            var wall = NativeProperties(scene, fixture.Wall);
+            Assert.Equal(SceneValue.FromText("Несущие стены"), wall["archicad:layer"]);
+            Assert.Equal(17, wall["archicad:layer-index"].Integer);
+            Assert.Equal(SceneValue.FromText("Подвал"), wall["archicad:home-story"]);
+            Assert.Equal(-1, wall["archicad:home-story-index"].Integer);
+
+            var door = NativeProperties(scene, fixture.Door);
+            Assert.Equal(SceneValue.FromText("DR-01"), door["archicad:element-id"]);
+            Assert.Equal(SceneValue.FromText(fixture.Wall.ToString("D")), door["archicad:host-guid"]);
+            Assert.Equal(SceneValue.FromText("Несущие стены"), door["archicad:layer"]);
+            Assert.Equal(17, door["archicad:layer-index"].Integer);
+            Assert.Equal(SceneValue.FromText(""), door["archicad:home-story"]);
+            Assert.Equal(0, door["archicad:home-story-index"].Integer);
+            AssertMeasurements(door, SceneUnits.Metre,
+                ("archicad:door-width", 0.9), ("archicad:door-height", 2.1),
+                ("archicad:door-sill-from-anchor", 0.1), ("archicad:door-reference-x", 3.25),
+                ("archicad:door-reference-y", 5), ("archicad:door-distance-along-wall", 1.25),
+                ("archicad:door-sill-to-project-zero", -3.65), ("archicad:door-sill-to-host-story", 0.35));
+            var opening = NativeProperties(scene, fixture.Opening);
+            Assert.Equal(SceneValue.FromText("OP-01"), opening["archicad:element-id"]);
+            Assert.Equal(SceneValue.FromText("Подвал"), opening["archicad:home-story"]);
+            Assert.Equal(-1, opening["archicad:home-story-index"].Integer);
+        }
+    }
+
+    [Fact]
+    public void KeepsMeasuredWallAndSlabIdentityKeysThroughSceneJson()
+    {
+        var (file, wallId) = ElementReaderTests.WallWithDoorCutsFixture(0.25, 4, reverse: false);
+        using var wallScope = TempContainer("wall.pln", file);
+        var wallScene = PlaSceneReader.Read(wallScope.Path).Document;
+        foreach (var scene in new[] { wallScene, SceneJson.Read(SceneJson.Write(wallScene)) })
+        {
+            var wall = NativeProperties(scene, wallId);
+            AssertMeasurements(wall, SceneUnits.Metre,
+                ("archicad:bottom-to-project-zero", -3.75), ("archicad:top-to-project-zero", -0.75),
+                ("archicad:bottom-to-home-story", 0.25), ("archicad:top-to-home-story", 3.25),
+                ("archicad:bounds-min-x", 0), ("archicad:bounds-min-y", 1.8125), ("archicad:bounds-min-z", -3.75),
+                ("archicad:bounds-max-x", 6), ("archicad:bounds-max-y", 2.0625), ("archicad:bounds-max-z", -0.75),
+                ("archicad:wall-thickness", 0.25), ("archicad:wall-reference-chord", 6));
+            AssertMeasurements(wall, SceneUnits.CubicMetre, ("archicad:wall-net-volume", 3.5));
+            var doors = scene.Elements.Where(element => element.Category == "Door").ToArray();
+            Assert.Equal(2, doors.Length);
+            foreach (var door in doors)
+            {
+                var properties = NativeProperties(scene, Guid.Parse(door.SourceId!));
+                AssertMeasurements(properties, SceneUnits.Metre,
+                    ("archicad:door-wall-hole-width", 1), ("archicad:door-wall-hole-height", 2));
+            }
+        }
+
+        var slabFixture = ElementReaderTests.SlabWithHolesSceneFixture();
+        using var slabScope = TempContainer("slab.pln", slabFixture.File);
+        var slabScene = PlaSceneReader.Read(slabScope.Path).Document;
+        foreach (var scene in new[] { slabScene, SceneJson.Read(SceneJson.Write(slabScene)) })
+        {
+            var slab = NativeProperties(scene, slabFixture.Element);
+            Assert.Equal(SceneValue.FromText("Подвал"), slab["archicad:home-story"]);
+            AssertMeasurements(slab, SceneUnits.SquareMetre,
+                ("archicad:slab-outline-area", 10), ("archicad:slab-top-area", 10), ("archicad:slab-bottom-area", 10));
+            AssertMeasurements(slab, SceneUnits.Metre,
+                ("archicad:slab-perimeter", 24), ("archicad:slab-hole-perimeter", 8));
+            AssertMeasurements(slab, SceneUnits.CubicMetre, ("archicad:slab-net-volume", 10));
+        }
+    }
+
+    private static Dictionary<string, SceneValue> NativeProperties(SceneDocument scene, Guid sourceId)
+    {
+        var element = Assert.Single(scene.Elements, element => element.SourceId == sourceId.ToString("D"));
+        var set = Assert.Single(scene.PropertySets, set => element.PropertySetIds.Contains(set.Id) && set.Key == "archicad:instance");
+        return set.Properties.ToDictionary(property => Assert.IsType<string>(property.Key), property => property.Value,
+            StringComparer.Ordinal);
+    }
+
+    private static void AssertMeasurements(Dictionary<string, SceneValue> properties, string unit,
+        params (string Key, double Value)[] expected)
+    {
+        foreach (var (key, value) in expected)
+        {
+            Assert.Equal(SceneValueKind.Number, properties[key].Kind);
+            Assert.Equal(unit, properties[key].Unit);
+            Assert.Equal(value, Assert.IsType<double>(properties[key].Number), 12);
+        }
+    }
+
     [Theory]
     [InlineData(0.25, 4, false, 3.5)]
     [InlineData(0.25, 4, true, 3.5)]
