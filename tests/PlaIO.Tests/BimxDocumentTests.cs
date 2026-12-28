@@ -46,6 +46,17 @@ public class BimxDocumentTests
     }
 
     [Fact]
+    public void CoverWithMultipleDataChunksAndAncillaryChunksPreservesTheBoundary()
+    {
+        var png = Synthetic.Png(("IHDR", new byte[13]), ("tEXt", [1, 2]), ("IDAT", [3]),
+            ("IDAT", []), ("IDAT", [4, 5]), ("tIME", new byte[7]), ("IEND", []));
+        // Another image-like sequence after IEND belongs to the uninterpreted BIMx content.
+        using var document = BimxDocument.Open(new MemoryStream(Synthetic.Bimx(png, Synthetic.SimplePng())));
+        Assert.Equal(4 + png.Length, document.ContentOffset);
+        Assert.Equal(png, document.ReadCover());
+    }
+
+    [Fact]
     public void CoverMayEndTheFile()
     {
         var png = Synthetic.SimplePng();
@@ -65,6 +76,12 @@ public class BimxDocumentTests
             { "missing PNG signature", Synthetic.Bimx(new byte[png.Length], []) },
             { "chunk past the end", Synthetic.Bimx(pastEnd, []) },
             { "chunk of 2^31 bytes", Synthetic.Bimx(huge, []) },
+            { "missing IHDR", Synthetic.Bimx(Synthetic.Png(("IDAT", [1]), ("IEND", [])), []) },
+            { "wrong IHDR length", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[12]), ("IDAT", [1]), ("IEND", [])), []) },
+            { "duplicate IHDR", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[13]), ("IHDR", new byte[13]), ("IDAT", [1]), ("IEND", [])), []) },
+            { "missing IDAT", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[13]), ("IEND", [])), []) },
+            { "nonconsecutive IDAT", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[13]), ("IDAT", [1]), ("tEXt", [2]), ("IDAT", [3]), ("IEND", [])), []) },
+            { "nonempty IEND", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[13]), ("IDAT", [1]), ("IEND", [2, 3])), Trailing) },
             { "no IEND", Synthetic.Bimx(Synthetic.Png(("IHDR", new byte[13]), ("IDAT", [1])), [1, 2, 3]) },
             { "cut signature", Synthetic.Bimx(png[..5], []) },
             { "wrong signature", Synthetic.Concat("BIMX"u8.ToArray(), png) },

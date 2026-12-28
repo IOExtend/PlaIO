@@ -312,15 +312,30 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void CoverRejectsNonemptyIendWithoutWritingOutput()
+    {
+        var png = Synthetic.Png(("IHDR", new byte[13]), ("IDAT", [1]), ("IEND", [2, 3]));
+        string input = Write("project.bimx", Synthetic.Bimx(png, [4, 5]));
+        string output = Path.Combine(_folder, "cover.png");
+        Assert.Equal(2, Run("info", input).Code);
+        var (code, _, err) = Run("cover", input, output);
+        Assert.Equal(2, code);
+        Assert.Contains("IEND", err);
+        Assert.False(File.Exists(output));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
     public void CoverOverTheSizeLimitIsReportedAsAnInputError()
     {
         // A cover one byte over the 64 MiB limit; the file is extended without writing its data.
-        const long dataLength = (64L << 20) - 8 - 12 - 12 + 1;
+        const long dataLength = (64L << 20) - 8 - 25 - 12 - 12 + 1;
         string input = Path.Combine(_folder, "large.bimx");
         using (var file = new FileStream(input, FileMode.CreateNew, FileAccess.Write))
         {
             file.Write("BIMx"u8);
             file.Write(Synthetic.PngSignature);
+            file.Write([0, 0, 0, 13, .. "IHDR"u8, .. new byte[13 + 4]]);
             var length = new byte[4];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(length, (uint)dataLength);
             file.Write(length);
