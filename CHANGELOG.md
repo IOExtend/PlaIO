@@ -6,6 +6,10 @@ API between minor releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Reject invalid mandatory PNG chunk sequences when measuring BIMx covers, including a nonempty IEND that would shift the content boundary. Cover extraction still preserves the original bytes without decoding pixels.
+
 ## [0.2.0] - 2026-12-19
 
 ### Fixed
