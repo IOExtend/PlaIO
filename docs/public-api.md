@@ -628,7 +628,7 @@ u16, so the decoder can discard older history between records.
 
 | Member | Use |
 |---|---|
-| `BimxDocument.Open(string path)`, `BimxDocument.Open(Stream stream, bool leaveOpen = false)` | Opens a `.bimx` file and measures its cover image without reading it. Same exceptions as `PlaDocument.Open`; a cover cut short also throws `InvalidDataException`. |
+| `BimxDocument.Open(string path)`, `BimxDocument.Open(Stream stream, bool leaveOpen = false)` | Opens a `.bimx` file and measures its cover image without reading it. Same exceptions as `PlaDocument.Open`; a truncated cover or invalid mandatory PNG chunk sequence throws `InvalidDataException`. The chunk walk requires a first 13-byte IHDR, consecutive IDAT chunks and an empty IEND, without checking CRCs or decoding pixels. |
 | `BimxDocument.Open(string path, PlaReaderOptions? options)`, `BimxDocument.Open(Stream stream, bool leaveOpen, PlaReaderOptions? options)` | The same opens with explicit reader options. |
 | `BimxDocument.Length` | Length of the file in bytes. |
 | `BimxDocument.CoverOffset` | Offset of the PNG cover image: always 4, right after the signature. |
