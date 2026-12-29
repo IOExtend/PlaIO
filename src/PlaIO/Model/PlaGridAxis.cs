@@ -22,6 +22,10 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PlaGridArc? Arc { get; internal init; }
 
+    // The decoded phase is not recoverable from endpoints rounded to project coordinates.
+    internal double? ArcStartAngle { get; init; }
+    internal double ArcStartAngleError { get; init; }
+
     /// <summary>The configured floor plan segment length in metres when the line is shown in segments.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? FloorPlanSegmentLength { get; internal init; }
@@ -32,43 +36,99 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
 
     /// <summary>Samples the full reference axis as a polyline, with a maximum arc-to-chord error in metres.</summary>
     /// <param name="maxError">The positive, finite maximum error in metres.</param>
-    /// <returns>Points in order, or null if the tolerance cannot be met with at most 65,536 representable points.</returns>
+    /// <returns>Points in order, or null if no path within the tolerance can be verified with at most 65,536 representable points.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxError"/> is nonfinite or not positive.</exception>
     public IReadOnlyList<PlaPlanPoint>? Tessellate(double maxError)
     {
         if (!double.IsFinite(maxError) || maxError <= 0) throw new ArgumentOutOfRangeException(nameof(maxError));
         if (Arc is not { } arc) return [Start, End];
 
-        double startAngle = Math.Atan2(Start.Y - arc.Center.Y, Start.X - arc.Center.X);
-        // First try the normal chord count. If world-coordinate rounding consumes its error budget,
-        // leave half the tolerance for that rounding by sampling more densely.
-        return Sample(maxError) ?? Sample(maxError / 2);
+        double startAngle = ArcStartAngle ?? Math.Atan2(Start.Y - arc.Center.Y, Start.X - arc.Center.X);
+        const int maxChords = 65_535;
+        const double machineEpsilon = 2.220446049250313e-16;
+        double maxStep = 4 * Math.Asin(Math.Sqrt(Math.Min(0.5, maxError / arc.Radius / 2)));
+        double required = Math.Ceiling(arc.SweepRadians / Math.Min(Math.PI / 2, maxStep));
+        if (!(required >= 1 && required <= maxChords)) return null;
 
-        IReadOnlyList<PlaPlanPoint>? Sample(double chordError)
+        double startError = EndpointError(Start, 0, 0);
+        double endError = arc.SweepRadians == Math.Tau ? startError : EndpointError(End, arc.SweepRadians, 0);
+        if (!(startError <= maxError && endError <= maxError)) return null;
+
+        // The initial chord count may use nearly all of the tolerance. Refine until rounded endpoints
+        // also fit, including when halving the nominal sagitta would still select the same count.
+        for (int count = (int)required; ; count = Math.Min(maxChords, count * 2))
         {
-            double maxStep = 4 * Math.Asin(Math.Sqrt(Math.Min(0.5, chordError / arc.Radius / 2)));
-            double count = Math.Ceiling(arc.SweepRadians / Math.Min(Math.PI / 2, maxStep));
-            if (!(count >= 1 && count < 65_536)) return null;
+            if (Sample(count) is { } points) return points;
+            if (count == maxChords) return null;
+        }
 
-            // Maximum distance from the ideal arc to an ideal chord, computed without subtracting nearly
-            // equal radii. Perturbing both endpoints moves every point on the chord by at most the larger
-            // endpoint error, so the actual chord also needs to fit in the remaining tolerance.
+        IReadOnlyList<PlaPlanPoint>? Sample(int count)
+        {
             double quarterStepSine = Math.Sin(arc.SweepRadians / count / 4);
-            double remainingError = maxError - arc.Radius * (2 * quarterStepSine * quarterStepSine);
-            if (remainingError < 0) return null;
+            double sagitta = arc.Radius * (2 * quarterStepSine * quarterStepSine);
+            double remainingError = maxError - sagitta * (1 + 8 * machineEpsilon);
+            if (!(startError <= remainingError && endError <= remainingError)) return null;
 
-            var points = new PlaPlanPoint[(int)count + 1];
-            for (int i = 0; i < points.Length; i++)
+            var points = new PlaPlanPoint[count + 1];
+            points[0] = Start;
+            points[^1] = End;
+            for (int i = 1; i < count; i++)
             {
-                var (sin, cos) = Math.SinCos(startAngle + arc.SweepRadians * i / count);
-                double dx = arc.Radius * cos, dy = arc.Radius * sin;
-                var point = i == 0 ? Start : i == points.Length - 1 ? End :
-                    new PlaPlanPoint(arc.Center.X + dx, arc.Center.Y + dy);
-                double error = double.Hypot((point.X - arc.Center.X) - dx, (point.Y - arc.Center.Y) - dy);
-                if (!(error <= remainingError) || (i > 0 && point == points[i - 1])) return null;
+                double offset = arc.SweepRadians * i / count;
+                var (sin, cos) = Math.SinCos(startAngle + offset);
+                var point = new PlaPlanPoint(arc.Center.X + arc.Radius * cos, arc.Center.Y + arc.Radius * sin);
+                // Account for the multiply/divide rounding in the sample's parameter.
+                double error = EndpointError(point, offset, 2 * machineEpsilon * Math.Abs(offset));
+                if (!(error <= remainingError) || point == points[i - 1]) return null;
                 points[i] = point;
             }
+            if (points[^1] == points[^2]) return null;
             return Array.AsReadOnly(points);
+        }
+
+        double EndpointError(PlaPlanPoint point, double offset, double offsetError)
+        {
+            double angle = startAngle + offset;
+            var (sin, cos) = Math.SinCos(angle);
+            double angularError = ArcStartAngleError + offsetError + Math.Abs(SumTail(startAngle, offset, angle));
+            // Use the smaller trigonometric component directly. Reconstruct the dominant component's
+            // correction from the identity cos² + sin² = 1, avoiding a lost 1-cos(theta) near an axis.
+            bool xDominant = Math.Abs(cos) >= Math.Abs(sin);
+            double small = xDominant ? sin : cos, big = xDominant ? cos : sin;
+            double bigCenter = xDominant ? arc.Center.X : arc.Center.Y;
+            double smallCenter = xDominant ? arc.Center.Y : arc.Center.X;
+            double bigPoint = xDominant ? point.X : point.Y;
+            double smallPoint = xDominant ? point.Y : point.X;
+            double radius = arc.Radius;
+            double smallOffset = radius * small;
+            double smallError = PositionError(smallCenter, smallOffset, smallPoint)
+                + Math.FusedMultiplyAdd(radius, small, -smallOffset);
+
+            double bigOffset = radius * big;
+            double sign = Math.CopySign(1, big);
+            double correction = smallOffset * (small / (1 + Math.Abs(big)));
+            double bigCorrection = Math.FusedMultiplyAdd(radius, sign - big, -sign * correction);
+            double bigError = PositionError(bigCenter, bigOffset, bigPoint)
+                + Math.FusedMultiplyAdd(radius, big, -bigOffset) + bigCorrection;
+
+            // Retain a roundoff budget for the trig values and the small correction's arithmetic;
+            // near a cardinal axis it scales with the small component, not the whole radius.
+            double roundoff = 8 * machineEpsilon * (Math.Abs(smallOffset) + Math.Abs(correction) + radius * Math.Abs(sign - big));
+            return double.Hypot(bigError, smallError) + radius * angularError + roundoff;
+        }
+
+        // Error-free transform of a floating-point sum. In particular, a large local offset must not
+        // erase a small project translation as it does in (point - center) - offset.
+        static double SumTail(double a, double b, double sum)
+        {
+            double virtualB = sum - a;
+            return (a - (sum - virtualB)) + (b - virtualB);
+        }
+
+        static double PositionError(double center, double offset, double point)
+        {
+            double sum = center + offset;
+            return (sum - point) + SumTail(center, offset, sum);
         }
     }
 }
