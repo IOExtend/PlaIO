@@ -8,6 +8,7 @@ API between minor releases.
 
 ### Fixed
 
+- Keep circular grid paths within the requested chord tolerance after rounding to project coordinates; omit paths whose coordinates cannot represent that tolerance.
 - Reject invalid mandatory PNG chunk sequences when measuring BIMx covers, including a nonempty IEND that would shift the content boundary. Cover extraction still preserves the original bytes without decoding pixels.
 
 ## [0.2.0] - 2026-12-19
