@@ -52,6 +52,9 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
 
         double startError = EndpointError(Start, 0, 0);
         double endError = arc.SweepRadians == Math.Tau ? startError : EndpointError(End, arc.SweepRadians, 0);
+        // The first and last vertices are fixed. Checking only distance from the arc to its
+        // chord can accept a chord which extends past the saved endpoints.
+        if (!(startError <= maxError && endError <= maxError)) return null;
 
         // The initial chord count may use nearly all of the tolerance. Refine until rounded endpoints
         // also fit, including when halving the nominal sagitta would still select the same count.
@@ -83,10 +86,12 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
                     point = new(arc.Center.X + arc.Radius * cos, arc.Center.Y + arc.Radius * sin);
                     error = EndpointError(point, offset, 2 * machineEpsilon * Math.Abs(offset));
                 }
-                if (point == previous || !double.IsFinite(point.X) || !double.IsFinite(point.Y)) return null;
+                if (point == previous || !double.IsFinite(point.X) || !double.IsFinite(point.Y)
+                    || !(error <= maxError)) return null;
 
                 // The worst endpoint displacement is a cheap sufficient bound, not the actual distance
-                // to the rounded segment. Try to verify that segment before adding more rounded vertices.
+                // to the rounded segment. Once its individual vertices are within tolerance of their
+                // corresponding arc points, try to verify that segment before adding more vertices.
                 if (!(Math.Max(previousError, error) <= remainingError)
                     && !VerifyRoundedChord(previous, point, i - 1, count)) return null;
 
