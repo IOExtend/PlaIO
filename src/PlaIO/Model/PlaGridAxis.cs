@@ -52,7 +52,6 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
 
         double startError = EndpointError(Start, 0, 0);
         double endError = arc.SweepRadians == Math.Tau ? startError : EndpointError(End, arc.SweepRadians, 0);
-        if (!(startError <= maxError && endError <= maxError)) return null;
 
         // The initial chord count may use nearly all of the tolerance. Refine until rounded endpoints
         // also fit, including when halving the nominal sagitta would still select the same count.
@@ -64,29 +63,111 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
 
         IReadOnlyList<PlaPlanPoint>? Sample(int count)
         {
-            double quarterStepSine = Math.Sin(arc.SweepRadians / count / 4);
-            double sagitta = arc.Radius * (2 * quarterStepSine * quarterStepSine);
-            double remainingError = maxError - sagitta * (1 + 8 * machineEpsilon);
-            if (!(startError <= remainingError && endError <= remainingError)) return null;
-
-            var points = new PlaPlanPoint[count + 1];
-            points[0] = Start;
-            points[^1] = End;
-            for (int i = 1; i < count; i++)
+            double remainingError = maxError - SagittaBound(arc.SweepRadians / count);
+            var previous = Start;
+            double previousError = startError;
+            PlaPlanPoint[]? points = null;
+            for (int i = 1; i <= count; i++)
             {
                 double offset = arc.SweepRadians * i / count;
-                var (sin, cos) = Math.SinCos(startAngle + offset);
-                var point = new PlaPlanPoint(arc.Center.X + arc.Radius * cos, arc.Center.Y + arc.Radius * sin);
-                // Account for the multiply/divide rounding in the sample's parameter.
-                double error = EndpointError(point, offset, 2 * machineEpsilon * Math.Abs(offset));
-                if (!(error <= remainingError) || point == points[i - 1]) return null;
+                PlaPlanPoint point;
+                double error;
+                if (i == count)
+                {
+                    point = End;
+                    error = endError;
+                }
+                else
+                {
+                    var (sin, cos) = Math.SinCos(startAngle + offset);
+                    point = new(arc.Center.X + arc.Radius * cos, arc.Center.Y + arc.Radius * sin);
+                    error = EndpointError(point, offset, 2 * machineEpsilon * Math.Abs(offset));
+                }
+                if (point == previous || !double.IsFinite(point.X) || !double.IsFinite(point.Y)) return null;
+
+                // The worst endpoint displacement is a cheap sufficient bound, not the actual distance
+                // to the rounded segment. Try to verify that segment before adding more rounded vertices.
+                if (!(Math.Max(previousError, error) <= remainingError)
+                    && !VerifyRoundedChord(previous, point, i - 1, count)) return null;
+
+                // Do not allocate a large path if its first chord already fails verification.
+                points ??= new PlaPlanPoint[count + 1];
+                points[i - 1] = previous;
                 points[i] = point;
+                previous = point;
+                previousError = error;
             }
-            if (points[^1] == points[^2]) return null;
-            return Array.AsReadOnly(points);
+            return Array.AsReadOnly(points!);
+        }
+
+        double SagittaBound(double step)
+        {
+            double sine = Math.Sin(step / 4);
+            return (arc.Radius * sine) * (2 * sine) * (1 + 8 * machineEpsilon);
+        }
+
+        bool VerifyRoundedChord(PlaPlanPoint first, PlaPlanPoint last, int index, int count)
+        {
+            // Bound the curve against the same rounded segment, using ideal sub-chords only for
+            // verification. Distance to a segment is convex, so the largest endpoint distance plus
+            // the ideal sub-chord's sagitta bounds the entire corresponding circular arc.
+            int remainingChecks = 128;
+            double left = DistanceAt(index, count);
+            double right = DistanceAt(index + 1, count);
+            return VerifyInterval(index, count, left, right, depth: 0);
+
+            bool VerifyInterval(long numerator, long denominator, double leftDistance, double rightDistance, int depth)
+            {
+                double worst = Math.Max(leftDistance, rightDistance);
+                if (!(worst <= maxError)) return false;
+                if (worst <= maxError - SagittaBound(arc.SweepRadians / denominator)) return true;
+                if (depth == 16 || remainingChecks-- <= 0) return false;
+
+                long twiceNumerator = numerator * 2, twiceDenominator = denominator * 2;
+                double middle = DistanceAt(twiceNumerator + 1, twiceDenominator);
+                return VerifyInterval(twiceNumerator, twiceDenominator, leftDistance, middle, depth + 1)
+                    && VerifyInterval(twiceNumerator + 1, twiceDenominator, middle, rightDistance, depth + 1);
+            }
+
+            double DistanceAt(long numerator, long denominator)
+            {
+                // Each rational subdivision is evaluated directly; no accumulation of angle increments.
+                double offset = numerator == denominator ? arc.SweepRadians : arc.SweepRadians * numerator / denominator;
+                double offsetError = numerator == 0 || numerator == denominator ? 0 : 2 * machineEpsilon * Math.Abs(offset);
+                if (numerator == denominator && arc.SweepRadians == Math.Tau) offset = 0;
+
+                double dx = last.X - first.X, dy = last.Y - first.Y;
+                double length = double.Hypot(dx, dy);
+                if (!(length > 0 && double.IsFinite(length))) return double.PositiveInfinity;
+                var (x, y, uncertainty) = EndpointDifference(first, offset, offsetError);
+                double fraction = Math.Clamp(Math.FusedMultiplyAdd(x, dx / length, y * (dy / length)) / length, 0, 1);
+                double tailX = SumTail(last.X, -first.X, dx), tailY = SumTail(last.Y, -first.Y, dy);
+
+                // Express the chosen affine point of the actual segment relative to the nearer end.
+                // Any finite fraction in [0,1] is a valid witness; projection rounding cannot
+                // underestimate distance because we evaluate that witness with compensation.
+                if (fraction > 0.5)
+                {
+                    (x, y, uncertainty) = EndpointDifference(last, offset, offsetError);
+                    fraction = 1 - fraction;
+                    dx = -dx; dy = -dy;
+                    tailX = -tailX; tailY = -tailY;
+                }
+                double rx = Math.FusedMultiplyAdd(-fraction, dx, x) - fraction * tailX;
+                double ry = Math.FusedMultiplyAdd(-fraction, dy, y) - fraction * tailY;
+                double rounding = 8 * machineEpsilon * (Math.Abs(x) + Math.Abs(y)
+                    + fraction * Math.Abs(dx) + fraction * Math.Abs(dy) + Math.Abs(rx) + Math.Abs(ry));
+                return double.Hypot(rx, ry) + uncertainty + rounding;
+            }
         }
 
         double EndpointError(PlaPlanPoint point, double offset, double offsetError)
+        {
+            var (x, y, uncertainty) = EndpointDifference(point, offset, offsetError);
+            return double.Hypot(x, y) + uncertainty;
+        }
+
+        (double X, double Y, double Uncertainty) EndpointDifference(PlaPlanPoint point, double offset, double offsetError)
         {
             double angle = startAngle + offset;
             var (sin, cos) = Math.SinCos(angle);
@@ -114,7 +195,8 @@ public sealed record PlaGridAxis(Guid Guid, string Label, PlaPlanPoint Start, Pl
             // Retain a roundoff budget for the trig values and the small correction's arithmetic;
             // near a cardinal axis it scales with the small component, not the whole radius.
             double roundoff = 8 * machineEpsilon * (Math.Abs(smallOffset) + Math.Abs(correction) + radius * Math.Abs(sign - big));
-            return double.Hypot(bigError, smallError) + radius * angularError + roundoff;
+            double uncertainty = radius * angularError + roundoff;
+            return xDominant ? (bigError, smallError, uncertainty) : (smallError, bigError, uncertainty);
         }
 
         // Error-free transform of a floating-point sum. In particular, a large local offset must not
