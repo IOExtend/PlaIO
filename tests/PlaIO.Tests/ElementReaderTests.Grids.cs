@@ -93,6 +93,37 @@ public partial class ElementReaderTests
         else Assert.Empty(doc.ReadGridAxes());
     }
 
+    [Fact]
+    public void DoesNotTessellateAnArcWhoseProjectCoordinatesCannotRepresentTheTolerance()
+    {
+        var (file, _) = GridAxisFixture("unrepresentable arc");
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        Assert.NotNull(axis.Arc);
+        Assert.NotEqual(axis.Start, axis.End);
+        Assert.Null(axis.Tessellate(0.001));
+    }
+
+    [Fact]
+    public void TessellatesARepresentableArcAtLargeSurveyCoordinates()
+    {
+        var (file, _) = GridAxisFixture("survey arc");
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        var arc = Assert.IsType<PlaGridArc>(axis.Arc);
+        const double maxError = 0.001;
+        var points = Assert.IsAssignableFrom<IReadOnlyList<PlaPlanPoint>>(axis.Tessellate(maxError));
+        Assert.Equal(axis.Start, points[0]);
+        Assert.Equal(axis.End, points[^1]);
+        foreach (var (first, second) in points.Zip(points.Skip(1)))
+        {
+            Assert.NotEqual(first, second);
+            double x = (first.X - arc.Center.X) / 2 + (second.X - arc.Center.X) / 2;
+            double y = (first.Y - arc.Center.Y) / 2 + (second.Y - arc.Center.Y) / 2;
+            Assert.InRange(Math.Abs(arc.Radius - double.Hypot(x, y)), 0, maxError);
+        }
+    }
+
     internal static (byte[] File, Guid Id) GridAxisFixture(string variant, bool withStory = false)
     {
         Guid gridList = new("d940e8f4-4d66-4faa-86a1-6bf94c703228");
@@ -115,8 +146,10 @@ public partial class ElementReaderTests
         ObjectClass.TryWriteBytes(objectData);
         var placement = objectData.AsSpan(49);
         WriteLocation(placement[169..], 3, -2);
-        BinaryPrimitives.WriteDoubleLittleEndian(placement[206..], -2);
-        BinaryPrimitives.WriteDoubleLittleEndian(placement[214..], 3);
+        double x = variant switch { "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12, _ => -2 };
+        double y = variant switch { "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12, _ => 3 };
+        BinaryPrimitives.WriteDoubleLittleEndian(placement[206..], x);
+        BinaryPrimitives.WriteDoubleLittleEndian(placement[214..], y);
         BinaryPrimitives.WriteDoubleLittleEndian(placement[222..], Math.PI / 2);
         if (variant == "mirrored arc") placement[201] = 1;
         BinaryPrimitives.WriteDoubleLittleEndian(placement[230..], variant == "nonfinite elevation" ? double.NaN : 2.5);
@@ -141,7 +174,7 @@ public partial class ElementReaderTests
 
         byte[] marker = Encoding.Unicode.GetBytes(GridFixtureLabel + "\0\0");
         bool curved = variant is "curved axis" or "mirrored arc" or "hidden arc" or "full circle" or
-            "invalid arc angle" or "invalid arc radius" or "excessive samples";
+            "invalid arc angle" or "invalid arc radius" or "excessive samples" or "unrepresentable arc" or "survey arc";
         bool segmented = variant is "shortened line" or "nonfinite segment length";
         const int stringOffset = 8 + 7 * 72;
         int tableSize = stringOffset + marker.Length;

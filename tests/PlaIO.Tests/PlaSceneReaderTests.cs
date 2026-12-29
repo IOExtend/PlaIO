@@ -146,6 +146,7 @@ public class PlaSceneReaderTests
     [InlineData("verified", false, 2.5, null, "grid-elevation-unavailable")]
     [InlineData("nonfinite elevation", true, null, null, "grid-elevation-unavailable")]
     [InlineData("excessive samples", true, 2.5, -1.5, "grid-tessellation-unavailable")]
+    [InlineData("unrepresentable arc", true, 2.5, -1.5, "grid-tessellation-unavailable")]
     public void ReportsGridAxesThatCannotBePlacedInScene(string variant, bool withStory, double? offset,
         double? elevation, string diagnosticCode)
     {
