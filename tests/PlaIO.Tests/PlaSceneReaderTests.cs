@@ -151,6 +151,10 @@ public class PlaSceneReaderTests
     [InlineData("refinement control", true)]
     [InlineData("adjacent rounded endpoints", true)]
     [InlineData("adjacent origin control", true)]
+    [InlineData("interior vertex displacement", false)]
+    [InlineData("interior vertex control", true)]
+    [InlineData("endpoint overshoot", false)]
+    [InlineData("endpoint overshoot control", true)]
     public void CircularGridSceneReportsOnlyUnrepresentablePaths(string variant, bool representable)
     {
         var (file, _) = ElementReaderTests.GridAxisFixture(variant, withStory: true);

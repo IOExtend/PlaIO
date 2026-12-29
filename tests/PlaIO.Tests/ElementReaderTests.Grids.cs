@@ -131,6 +131,10 @@ public partial class ElementReaderTests
     [InlineData("cancelled control", true)]
     [InlineData("refinement", true)]
     [InlineData("refinement control", true)]
+    [InlineData("interior vertex displacement", false)]
+    [InlineData("interior vertex control", true)]
+    [InlineData("endpoint overshoot", false)]
+    [InlineData("endpoint overshoot control", true)]
     public void GridTessellationUsesSavedPhaseAndDoesNotLoseTranslationError(string variant, bool representable)
     {
         var (file, _) = GridAxisFixture(variant);
@@ -204,19 +208,24 @@ public partial class ElementReaderTests
         double x = variant switch
         {
             "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12,
-            "phase shifted" => 2e13, "cancelled displacement" => 0.5, "refinement" or "adjacent rounded endpoints" => 9e12,
-            "phase control" or "cancelled control" or "refinement control" or "adjacent origin control" => 0, _ => -2,
+            "phase shifted" or "endpoint overshoot" => 2e13, "cancelled displacement" => 0.5,
+            "refinement" or "adjacent rounded endpoints" or "interior vertex displacement" => 9e12,
+            "phase control" or "cancelled control" or "refinement control" or "adjacent origin control" or
+            "interior vertex control" or "endpoint overshoot control" => 0, _ => -2,
         };
         double y = variant switch
         {
-            "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12, "adjacent rounded endpoints" => 9e12,
-            "phase shifted" or "phase control" or "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or "adjacent origin control" => 0, _ => 3,
+            "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12, "adjacent rounded endpoints" or "interior vertex displacement" => 9e12,
+            "phase shifted" or "phase control" or "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or "adjacent origin control" or "interior vertex control" or
+            "endpoint overshoot" or "endpoint overshoot control" => 0, _ => 3,
         };
         BinaryPrimitives.WriteDoubleLittleEndian(placement[206..], x);
         BinaryPrimitives.WriteDoubleLittleEndian(placement[214..], y);
         double rotation = variant switch
         {
             "phase shifted" or "phase control" => Math.Acos(0.00015),
+            "interior vertex displacement" or "interior vertex control" => 0.45,
+            "endpoint overshoot" or "endpoint overshoot control" => Math.Acos(0.0067),
             "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or "adjacent rounded endpoints" or "adjacent origin control" => 0,
             _ => Math.PI / 2,
         };
@@ -246,7 +255,8 @@ public partial class ElementReaderTests
         bool curved = variant is "curved axis" or "mirrored arc" or "hidden arc" or "full circle" or
             "invalid arc angle" or "invalid arc radius" or "excessive samples" or "unrepresentable arc" or "survey arc" or
             "phase shifted" or "phase control" or "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or
-            "adjacent rounded endpoints" or "adjacent origin control";
+            "adjacent rounded endpoints" or "adjacent origin control" or "interior vertex displacement" or "interior vertex control" or
+            "endpoint overshoot" or "endpoint overshoot control";
         bool segmented = variant is "shortened line" or "nonfinite segment length";
         const int stringOffset = 8 + 7 * 72;
         int tableSize = stringOffset + marker.Length;
@@ -265,7 +275,9 @@ public partial class ElementReaderTests
             "phase shifted" or "phase control" => 10,
             "cancelled displacement" or "cancelled control" => 1e16,
             "refinement" or "refinement control" => 2.7507,
-            "adjacent rounded endpoints" or "adjacent origin control" => 0.0046, _ => 2.75,
+            "adjacent rounded endpoints" or "adjacent origin control" => 0.0046,
+            "interior vertex displacement" or "interior vertex control" => 0.00866,
+            "endpoint overshoot" or "endpoint overshoot control" => 1, _ => 2.75,
         };
         WriteLengthParameter(tableData.AsSpan(281, 72), "AC_Radius"u8, radius);
         var angleRow = tableData.AsSpan(353, 72);
@@ -275,7 +287,9 @@ public partial class ElementReaderTests
             "phase shifted" or "phase control" => (Math.Acos(-0.000240625) - rotation) / (Math.PI / 180),
             "cancelled displacement" or "cancelled control" => 1e-10 / (Math.PI / 180),
             "refinement" or "refinement control" => 0.031 / (Math.PI / 180),
-            "adjacent rounded endpoints" or "adjacent origin control" => Math.Asin(0.00115 / 0.0046) / (Math.PI / 180), _ => 270,
+            "adjacent rounded endpoints" or "adjacent origin control" => Math.Asin(0.00115 / 0.0046) / (Math.PI / 180),
+            "interior vertex displacement" or "interior vertex control" => 0.94 / (Math.PI / 180),
+            "endpoint overshoot" or "endpoint overshoot control" => (Math.Acos(0.0012) - rotation) / (Math.PI / 180), _ => 270,
         };
         WriteLengthParameter(angleRow, "AC_Angle"u8, angle);
         BinaryPrimitives.WriteUInt16LittleEndian(angleRow[8..], 3);
