@@ -149,6 +149,8 @@ public class PlaSceneReaderTests
     [InlineData("cancelled control", true)]
     [InlineData("refinement", true)]
     [InlineData("refinement control", true)]
+    [InlineData("adjacent rounded endpoints", true)]
+    [InlineData("adjacent origin control", true)]
     public void CircularGridSceneReportsOnlyUnrepresentablePaths(string variant, bool representable)
     {
         var (file, _) = ElementReaderTests.GridAxisFixture(variant, withStory: true);
