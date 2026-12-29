@@ -95,6 +95,8 @@ internal static partial class ElementReader
         var start = placement.Anchor;
         PlaPlanPoint end;
         PlaGridArc? arc = null;
+        double? arcStartAngle = null;
+        double arcStartAngleError = 0;
         if (sweep == 0)
         {
             end = PointFromAnchor(placement.Rotation, placement.Mirrored ? -extent : extent);
@@ -103,6 +105,13 @@ internal static partial class ElementReader
         {
             // The circular anchor is the center. Reflection reverses the arc, so use its other end first for CCW order.
             double startAngle = placement.Mirrored ? placement.Rotation + Math.PI - sweep : placement.Rotation;
+            arcStartAngle = startAngle;
+            if (placement.Mirrored)
+            {
+                // The two angle operations and the finite approximation of pi can perturb the reflected phase.
+                const double epsilon = 2.220446049250313e-16;
+                arcStartAngleError = 2 * epsilon * Math.Abs(placement.Rotation) + 2 * epsilon * (Math.PI + sweep);
+            }
             start = PointFromAnchor(startAngle, extent);
             end = sweep == Math.Tau ? start : PointFromAnchor(startAngle + sweep, extent);
             if (start == placement.Anchor || end == placement.Anchor) return null;
@@ -116,6 +125,8 @@ internal static partial class ElementReader
             ElevationToHomeStory = placement.ElevationToHomeStory,
             ElevationToProjectZero = ToProjectZero(placement.ElevationToHomeStory, storyElevation),
             Arc = arc,
+            ArcStartAngle = arcStartAngle,
+            ArcStartAngleError = arcStartAngleError,
             FloorPlanSegmentLength = segmentLength,
             IsFloorPlanLineHidden = isHidden,
         };
