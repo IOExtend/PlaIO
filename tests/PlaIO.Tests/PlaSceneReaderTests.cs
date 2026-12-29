@@ -143,9 +143,49 @@ public class PlaSceneReaderTests
     }
 
     [Theory]
+    [InlineData("phase shifted", false)]
+    [InlineData("phase control", true)]
+    [InlineData("cancelled displacement", false)]
+    [InlineData("cancelled control", true)]
+    [InlineData("refinement", true)]
+    [InlineData("refinement control", true)]
+    [InlineData("adjacent rounded endpoints", true)]
+    [InlineData("adjacent origin control", true)]
+    [InlineData("interior vertex displacement", false)]
+    [InlineData("interior vertex control", true)]
+    [InlineData("endpoint overshoot", false)]
+    [InlineData("endpoint overshoot control", true)]
+    public void CircularGridSceneReportsOnlyUnrepresentablePaths(string variant, bool representable)
+    {
+        var (file, _) = ElementReaderTests.GridAxisFixture(variant, withStory: true);
+        using var scope = TempContainer("grids.pln", file);
+        using var source = PlaDocument.Open(scope.Path);
+        var axis = Assert.Single(source.ReadGridAxes());
+        var result = PlaSceneReader.Read(scope.Path);
+        var scene = SceneJson.Read(SceneJson.Write(result.Document));
+        Assert.Empty(scene.Validate());
+        if (representable)
+        {
+            Assert.Empty(result.Diagnostics);
+            var path = Assert.Single(Assert.Single(scene.Grids).Paths!);
+            Assert.Equal(axis.Start.X, path.Points[0].X);
+            Assert.Equal(axis.Start.Y, path.Points[0].Y);
+            Assert.Equal(axis.End.X, path.Points[^1].X);
+            Assert.Equal(axis.End.Y, path.Points[^1].Y);
+            Assert.All(path.Points, point => Assert.Equal(-1.5, point.Z));
+        }
+        else
+        {
+            Assert.Empty(scene.Grids);
+            Assert.Contains(result.Diagnostics, d => d.Code == "grid-tessellation-unavailable");
+        }
+    }
+
+    [Theory]
     [InlineData("verified", false, 2.5, null, "grid-elevation-unavailable")]
     [InlineData("nonfinite elevation", true, null, null, "grid-elevation-unavailable")]
     [InlineData("excessive samples", true, 2.5, -1.5, "grid-tessellation-unavailable")]
+    [InlineData("unrepresentable arc", true, 2.5, -1.5, "grid-tessellation-unavailable")]
     public void ReportsGridAxesThatCannotBePlacedInScene(string variant, bool withStory, double? offset,
         double? elevation, string diagnosticCode)
     {

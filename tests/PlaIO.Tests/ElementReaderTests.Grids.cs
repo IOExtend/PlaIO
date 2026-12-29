@@ -93,6 +93,96 @@ public partial class ElementReaderTests
         else Assert.Empty(doc.ReadGridAxes());
     }
 
+    [Fact]
+    public void DoesNotTessellateAnArcWhoseProjectCoordinatesCannotRepresentTheTolerance()
+    {
+        var (file, _) = GridAxisFixture("unrepresentable arc");
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        Assert.NotNull(axis.Arc);
+        Assert.NotEqual(axis.Start, axis.End);
+        Assert.Null(axis.Tessellate(0.001));
+    }
+
+    [Fact]
+    public void TessellatesARepresentableArcAtLargeSurveyCoordinates()
+    {
+        var (file, _) = GridAxisFixture("survey arc");
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        var arc = Assert.IsType<PlaGridArc>(axis.Arc);
+        const double maxError = 0.001;
+        var points = Assert.IsAssignableFrom<IReadOnlyList<PlaPlanPoint>>(axis.Tessellate(maxError));
+        Assert.Equal(axis.Start, points[0]);
+        Assert.Equal(axis.End, points[^1]);
+        foreach (var (first, second) in points.Zip(points.Skip(1)))
+        {
+            Assert.NotEqual(first, second);
+            double x = (first.X - arc.Center.X) / 2 + (second.X - arc.Center.X) / 2;
+            double y = (first.Y - arc.Center.Y) / 2 + (second.Y - arc.Center.Y) / 2;
+            Assert.InRange(Math.Abs(arc.Radius - double.Hypot(x, y)), 0, maxError);
+        }
+    }
+
+    [Theory]
+    [InlineData("phase shifted", false)]
+    [InlineData("phase control", true)]
+    [InlineData("cancelled displacement", false)]
+    [InlineData("cancelled control", true)]
+    [InlineData("refinement", true)]
+    [InlineData("refinement control", true)]
+    [InlineData("interior vertex displacement", false)]
+    [InlineData("interior vertex control", true)]
+    [InlineData("endpoint overshoot", false)]
+    [InlineData("endpoint overshoot control", true)]
+    public void GridTessellationUsesSavedPhaseAndDoesNotLoseTranslationError(string variant, bool representable)
+    {
+        var (file, _) = GridAxisFixture(variant);
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        Assert.NotNull(axis.Arc);
+        var points = axis.Tessellate(0.001);
+        if (representable)
+        {
+            Assert.NotNull(points);
+            Assert.Equal(axis.Start, points[0]);
+            Assert.Equal(axis.End, points[^1]);
+            Assert.All(points.Zip(points.Skip(1)), pair => Assert.NotEqual(pair.First, pair.Second));
+            if (variant == "refinement") Assert.Equal(2, points.Count);
+        }
+        else Assert.Null(points);
+    }
+
+    [Theory]
+    [InlineData("adjacent rounded endpoints")]
+    [InlineData("adjacent origin control")]
+    public void KeepsAnAccurateChordWithNoRepresentableIntermediatePoint(string variant)
+    {
+        var (file, _) = GridAxisFixture(variant);
+        using var doc = PlaDocument.Open(new MemoryStream(file));
+        var axis = Assert.Single(doc.ReadGridAxes());
+        Assert.NotNull(axis.Arc);
+
+        // A correct path needs only the original chord, even when neither its ideal midpoint
+        // nor any other interior sample has a distinct representable project coordinate.
+        _ = axis.Tessellate(0.001);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var points = axis.Tessellate(0.001);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.NotNull(points);
+        Assert.Equal(2, points.Count);
+        Assert.Equal(axis.Start, points[0]);
+        Assert.Equal(axis.End, points[1]);
+        Assert.InRange(allocated, 0, 16_384);
+        if (variant == "adjacent rounded endpoints")
+        {
+            Assert.Equal(9e12 + 0.00390625, axis.Start.X);
+            Assert.Equal(axis.Start.X, axis.End.X);
+            Assert.Equal(9e12, axis.Start.Y);
+            Assert.Equal(9e12 + 0.001953125, axis.End.Y);
+        }
+    }
+
     internal static (byte[] File, Guid Id) GridAxisFixture(string variant, bool withStory = false)
     {
         Guid gridList = new("d940e8f4-4d66-4faa-86a1-6bf94c703228");
@@ -115,9 +205,31 @@ public partial class ElementReaderTests
         ObjectClass.TryWriteBytes(objectData);
         var placement = objectData.AsSpan(49);
         WriteLocation(placement[169..], 3, -2);
-        BinaryPrimitives.WriteDoubleLittleEndian(placement[206..], -2);
-        BinaryPrimitives.WriteDoubleLittleEndian(placement[214..], 3);
-        BinaryPrimitives.WriteDoubleLittleEndian(placement[222..], Math.PI / 2);
+        double x = variant switch
+        {
+            "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12,
+            "phase shifted" or "endpoint overshoot" => 2e13, "cancelled displacement" => 0.5,
+            "refinement" or "adjacent rounded endpoints" or "interior vertex displacement" => 9e12,
+            "phase control" or "cancelled control" or "refinement control" or "adjacent origin control" or
+            "interior vertex control" or "endpoint overshoot control" => 0, _ => -2,
+        };
+        double y = variant switch
+        {
+            "unrepresentable arc" => Math.ScaleB(1, 53), "survey arc" => 1e12, "adjacent rounded endpoints" or "interior vertex displacement" => 9e12,
+            "phase shifted" or "phase control" or "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or "adjacent origin control" or "interior vertex control" or
+            "endpoint overshoot" or "endpoint overshoot control" => 0, _ => 3,
+        };
+        BinaryPrimitives.WriteDoubleLittleEndian(placement[206..], x);
+        BinaryPrimitives.WriteDoubleLittleEndian(placement[214..], y);
+        double rotation = variant switch
+        {
+            "phase shifted" or "phase control" => Math.Acos(0.00015),
+            "interior vertex displacement" or "interior vertex control" => 0.45,
+            "endpoint overshoot" or "endpoint overshoot control" => Math.Acos(0.0067),
+            "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or "adjacent rounded endpoints" or "adjacent origin control" => 0,
+            _ => Math.PI / 2,
+        };
+        BinaryPrimitives.WriteDoubleLittleEndian(placement[222..], rotation);
         if (variant == "mirrored arc") placement[201] = 1;
         BinaryPrimitives.WriteDoubleLittleEndian(placement[230..], variant == "nonfinite elevation" ? double.NaN : 2.5);
         if (variant != "implicit unit scale")
@@ -141,7 +253,10 @@ public partial class ElementReaderTests
 
         byte[] marker = Encoding.Unicode.GetBytes(GridFixtureLabel + "\0\0");
         bool curved = variant is "curved axis" or "mirrored arc" or "hidden arc" or "full circle" or
-            "invalid arc angle" or "invalid arc radius" or "excessive samples";
+            "invalid arc angle" or "invalid arc radius" or "excessive samples" or "unrepresentable arc" or "survey arc" or
+            "phase shifted" or "phase control" or "cancelled displacement" or "cancelled control" or "refinement" or "refinement control" or
+            "adjacent rounded endpoints" or "adjacent origin control" or "interior vertex displacement" or "interior vertex control" or
+            "endpoint overshoot" or "endpoint overshoot control";
         bool segmented = variant is "shortened line" or "nonfinite segment length";
         const int stringOffset = 8 + 7 * 72;
         int tableSize = stringOffset + marker.Length;
@@ -154,10 +269,28 @@ public partial class ElementReaderTests
         int visibility = variant == "hidden arc" ? 3 : segmented ? 2 : 1;
         WriteInteger(tableData.AsSpan(137, 72), "AC_LineVisibility_i"u8, visibility);
         WriteLengthParameter(tableData.AsSpan(209, 72), "AC_Length"u8, variant == "nonfinite length" ? double.PositiveInfinity : 6.25);
-        double radius = variant switch { "invalid arc radius" => 0, "excessive samples" => 1e9, _ => 2.75 };
+        double radius = variant switch
+        {
+            "invalid arc radius" => 0, "excessive samples" => 1e9,
+            "phase shifted" or "phase control" => 10,
+            "cancelled displacement" or "cancelled control" => 1e16,
+            "refinement" or "refinement control" => 2.7507,
+            "adjacent rounded endpoints" or "adjacent origin control" => 0.0046,
+            "interior vertex displacement" or "interior vertex control" => 0.00866,
+            "endpoint overshoot" or "endpoint overshoot control" => 1, _ => 2.75,
+        };
         WriteLengthParameter(tableData.AsSpan(281, 72), "AC_Radius"u8, radius);
         var angleRow = tableData.AsSpan(353, 72);
-        double angle = variant switch { "mirrored arc" => 90, "full circle" => 360, "invalid arc angle" => 361, _ => 270 };
+        double angle = variant switch
+        {
+            "mirrored arc" => 90, "full circle" => 360, "invalid arc angle" => 361,
+            "phase shifted" or "phase control" => (Math.Acos(-0.000240625) - rotation) / (Math.PI / 180),
+            "cancelled displacement" or "cancelled control" => 1e-10 / (Math.PI / 180),
+            "refinement" or "refinement control" => 0.031 / (Math.PI / 180),
+            "adjacent rounded endpoints" or "adjacent origin control" => Math.Asin(0.00115 / 0.0046) / (Math.PI / 180),
+            "interior vertex displacement" or "interior vertex control" => 0.94 / (Math.PI / 180),
+            "endpoint overshoot" or "endpoint overshoot control" => (Math.Acos(0.0012) - rotation) / (Math.PI / 180), _ => 270,
+        };
         WriteLengthParameter(angleRow, "AC_Angle"u8, angle);
         BinaryPrimitives.WriteUInt16LittleEndian(angleRow[8..], 3);
         WriteLengthParameter(tableData.AsSpan(425, 72), "AC_VisLength"u8,

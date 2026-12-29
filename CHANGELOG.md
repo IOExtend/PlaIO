@@ -8,6 +8,7 @@ API between minor releases.
 
 ### Fixed
 
+- Sample circular grid paths using their saved phase and account for project-coordinate rounding; verify the rounded chord when the simple error bound is inconclusive, and refine sampling or omit paths only when necessary within the vertex limit.
 - Reject invalid mandatory PNG chunk sequences when measuring BIMx covers, including a nonempty IEND that would shift the content boundary. Cover extraction still preserves the original bytes without decoding pixels.
 
 ## [0.2.0] - 2026-12-19
