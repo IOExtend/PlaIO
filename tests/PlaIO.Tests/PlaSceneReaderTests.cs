@@ -315,6 +315,58 @@ public class PlaSceneReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(true, 1, true)]
+    [InlineData(true, 2, true)]
+    [InlineData(false, 1, true)]
+    [InlineData(false, 2, true)]
+    [InlineData(true, 1, false)]
+    [InlineData(false, 2, false)]
+    public void SceneResolvesSavedMaterialOrCompositeWithoutGuessing(bool wall, ushort structure, bool matching)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(wall, structure, matching, duplicate: false);
+        using var scope = TempContainer("materials.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var scene = SceneJson.Read(SceneJson.Write(result.Document));
+        Assert.Empty(scene.Validate());
+        if (!wall)
+            Assert.Single(scene.Instances);
+        var properties = NativeProperties(scene, fixture.Element);
+        string key = structure == 1 ? "archicad:building-material" : "archicad:composite";
+        string other = structure == 1 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.DoesNotContain(other + "-name", properties.Keys);
+        if (!matching)
+        {
+            Assert.DoesNotContain(key + "-name", properties.Keys);
+            Assert.DoesNotContain(key + "-guid", properties.Keys);
+            return;
+        }
+        Assert.Equal(SceneValue.FromText(structure == 1 ? "M" : "C"), properties[key + "-name"]);
+        Assert.Equal(SceneValue.FromText(fixture.Attribute.ToString("D")), properties[key + "-guid"]);
+        if (structure == 1)
+        {
+            Assert.Equal(SceneValue.FromText("X"), properties[key + "-id"]);
+            Assert.Equal(750, properties[key + "-connection-priority"].Integer);
+        }
+        else
+            Assert.Equal((0.2, SceneUnits.Metre), (properties[key + "-total-thickness"].Number, properties[key + "-total-thickness"].Unit));
+    }
+
+    [Fact]
+    public void SceneKeepsRawReferencesWhenMaterialCatalogIsConflicting()
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, 1, matching: true, duplicate: true);
+        using var scope = TempContainer("ambiguous.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.Equal(5, properties["archicad:building-material-index"].Integer);
+        Assert.DoesNotContain("archicad:building-material-name", properties.Keys);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
     private static Dictionary<string, SceneValue> NativeProperties(SceneDocument scene, Guid sourceId)
     {
         var element = Assert.Single(scene.Elements, element => element.SourceId == sourceId.ToString("D"));

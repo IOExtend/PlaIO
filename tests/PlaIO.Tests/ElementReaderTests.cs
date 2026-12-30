@@ -116,6 +116,72 @@ public partial class ElementReaderTests
         Assert.Equal(structure == 1 ? 8 : (int?)null, element.BuildingMaterialIndex);
         Assert.Equal(structure == 2 ? 5 : (int?)null, element.CompositeIndex);
     }
+    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate)
+    {
+        Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
+        Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
+        Guid storyClass = new("2fa7b8cb-ee33-48d6-8daa-8a3fe02bddea");
+        Guid id = Guid.NewGuid(), attribute = Guid.NewGuid();
+        var body = wall ? WallWithPlanes(8, -3.75) : RectangularSlab(true);
+        var settings = body.AsSpan(wall ? 209 : 191);
+        int typeOffset = wall ? 225 : 83;
+        BinaryPrimitives.WriteUInt16LittleEndian(settings[typeOffset..], structure);
+        // Deliberately use the same index in the two catalogs: an index is scoped by attribute kind.
+        BinaryPrimitives.WriteInt32LittleEndian(settings[(typeOffset - 10)..], 5);
+        BinaryPrimitives.WriteUInt16LittleEndian(settings[(typeOffset + 4)..], 5);
+        if (!wall)
+        {
+            const int outlineOffset = 191 + 166;
+            const int alternateOffset = 191 + 270;
+            int polygonSize = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(alternateOffset + 4));
+            body.AsSpan(alternateOffset, polygonSize).CopyTo(body.AsSpan(outlineOffset));
+            int edgeOffset = outlineOffset + polygonSize;
+            Array.Resize(ref body, edgeOffset + 16 + 4 * 27);
+            WriteSlabEdges(body.AsSpan(edgeOffset), 4, -1);
+            body = WithGeometryRelations(body);
+        }
+        byte[] block = Synthetic.Block(PlaBlockMode.Raw, body, ver: 1, guid: id, extra: 1, kind: 1);
+        byte[] pool = new byte[Math.Max(1024, (block.Length + 15) / 16 * 16)];
+        block.CopyTo(pool, 0);
+        uint paragraphs = (uint)pool.Length / 16;
+
+        var material = Named(materialClass, 'M', matching || structure != 1 ? 5 : 8, 47);
+        BinaryPrimitives.WriteUInt32LittleEndian(material.AsSpan(61 + 37), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(material.AsSpan(61 + 41), 'X');
+        BinaryPrimitives.WriteUInt32LittleEndian(material.AsSpan(61 + 43), 5508);
+        var composite = Named(compositeClass, 'C', matching || structure != 2 ? 5 : 8, 45 + 23);
+        var c = composite.AsSpan(61);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[6..], 12);
+        BinaryPrimitives.WriteDoubleLittleEndian(c[35..], 0.2);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[43..], 1);
+        new byte[] { 5, 1, 17, 0, 0, 0, 1, 0 }.CopyTo(c[45..]);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[(45 + 8)..], 5);
+        c[45 + 14] = 1;
+        BinaryPrimitives.WriteDoubleLittleEndian(c[(45 + 15)..], 0.2);
+
+        var file = Synthetic.Fdb(ClassTable((1, wall ? WallClass : SlabClass), (2, storyClass),
+                (6, materialClass), (7, compositeClass)),
+            OwnedDirectory(false, Guid.Empty, paragraphs, new ObjectDirectoryRecord(1, 0, paragraphs, id)),
+            Synthetic.Block(PlaBlockMode.Raw, StoryTable(storyClass), ver: 1, kind: 2),
+            Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: structure == 1 ? attribute : Guid.NewGuid()),
+            Synthetic.Block(PlaBlockMode.Raw, composite, ver: 1, kind: 7, guid: structure == 2 ? attribute : Guid.NewGuid()),
+            duplicate ? Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: Guid.NewGuid()) : [],
+            Pool(pool));
+        return (file, id, attribute);
+
+        static byte[] Named(Guid type, char name, int index, int length)
+        {
+            var data = new byte[61 + length];
+            type.TryWriteBytes(data);
+            new byte[] { 0x83, 0, 3, 0, 0, 0, 1, 0 }.CopyTo(data, 47);
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(55), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(59), name);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(61), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(63), index);
+            return data;
+        }
+    }
+
     private static readonly Guid WallClass = new("4f654582-33af-4e52-abfc-c35d46765ec4");
     private static readonly Guid BeamClass = new("a5c2d285-5a7c-4a68-9554-9eda9d4556ca");
     private static readonly Guid ObjectClass = new("dbefcec3-1bbf-4867-b8b3-c4f7c859df61");
