@@ -61,7 +61,22 @@ public static class PlaSceneReader
             ? document.ReadClassificationSystems() : [];
         var assigned = new HashSet<PlaClassificationAssignment>(
             elements.SelectMany(element => element.Classifications ?? Array.Empty<PlaClassificationAssignment>()));
-        var properties = new PlaSceneProperties(document.ReadPropertyCatalog(), classifications, assigned);
+        var materials = new PlaMaterialCatalog([], []);
+        if (elements.Any(element => element.BuildingMaterialIndex.HasValue || element.CompositeIndex.HasValue))
+        {
+            try
+            {
+                materials = document.ReadMaterialCatalog();
+            }
+            catch (InvalidDataException)
+            {
+                // This catalog enriches the existing references, not the geometry. Preserve the
+                // decoded indices and meshes when a conflicting or unreadable catalog cannot be resolved.
+                diagnostics.Add(new(SceneSeverity.Warning, "material-catalog-unavailable",
+                    "Building material and composite labels are unavailable because the saved catalog could not be read."));
+            }
+        }
+        var properties = new PlaSceneProperties(document.ReadPropertyCatalog(), classifications, assigned, materials);
         var byGuid = new Dictionary<Guid, SceneElement>(elements.Count);
         foreach (var element in elements)
         {

@@ -5,8 +5,10 @@ using PlaIO.Model;
 namespace PlaIO.Scene;
 
 internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyList<PlaClassificationSystem> classifications,
-    ISet<PlaClassificationAssignment> assigned)
+    ISet<PlaClassificationAssignment> assigned, PlaMaterialCatalog materials)
 {
+    private readonly Dictionary<int, PlaBuildingMaterial> buildingMaterials = materials.BuildingMaterials.ToDictionary(material => material.Index);
+    private readonly Dictionary<int, PlaComposite> composites = materials.Composites.ToDictionary(composite => composite.Index);
     private readonly Dictionary<Guid, string> groupNames = catalog.Groups.ToDictionary(group => group.Guid, group => group.Name);
     private readonly ILookup<Guid, PlaPropertyDefinition> available = catalog.Definitions
         .SelectMany(definition => definition.AvailableClassificationItemGuids.Select(item => (item, definition)))
@@ -93,7 +95,7 @@ internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyLi
         element.PropertySetIds.Add(id);
     }
 
-    private static List<SceneProperty> NativeProperties(PlaElement element)
+    private List<SceneProperty> NativeProperties(PlaElement element)
     {
         var properties = new List<SceneProperty>();
         Text("element-id", "Element ID", element.ElementId);
@@ -104,6 +106,19 @@ internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyLi
         Integer("top-linked-story-index", "Top linked story index", element.TopLinkedStoryIndex);
         Integer("building-material-index", "Building material index", element.BuildingMaterialIndex);
         Integer("composite-index", "Composite index", element.CompositeIndex);
+        if (element.BuildingMaterialIndex is int materialIndex && buildingMaterials.TryGetValue(materialIndex, out var material))
+        {
+            Text("building-material-name", "Building material", material.Name);
+            Text("building-material-guid", "Building material GUID", material.Guid.ToString("D"));
+            Text("building-material-id", "Building material ID", material.Id);
+            Integer("building-material-connection-priority", "Building material connection priority", material.ConnectionPriority);
+        }
+        if (element.CompositeIndex is int compositeIndex && composites.TryGetValue(compositeIndex, out var composite))
+        {
+            Text("composite-name", "Composite", composite.Name);
+            Text("composite-guid", "Composite GUID", composite.Guid.ToString("D"));
+            Number("composite-total-thickness", "Saved composite thickness", composite.TotalThickness);
+        }
         Integer("profile-index", "Profile index", element.WallProfile?.ProfileIndex ?? element.MemberProfile?.ProfileIndex);
         Text("host-guid", "Host GUID", element.HostGuid?.ToString("D"));
         if (element.OpeningCutElementGuids is { } cutTargets)
