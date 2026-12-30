@@ -400,6 +400,8 @@ internal static partial class ElementReader
         var storyPartitions = stories.Count == 0 || !locations.Values.Any(l => l.TopStoryPartition != Guid.Empty)
             ? [] : partitionTable.Value;
         var classifications = ReadClassificationCatalog(document, classes, elements);
+        // The systems do not depend on the elements, so keep them for later catalog reads.
+        document.ClassificationSystemCache ??= classifications.Systems;
         var propertyOverrides = ReadPropertyOverrides(document, classes, elements, savedPropertyOverrides);
         var result = new List<PlaElement>(elements.Count);
         foreach (var (id, objectClass) in elements)

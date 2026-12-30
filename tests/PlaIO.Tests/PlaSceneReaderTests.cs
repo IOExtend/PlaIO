@@ -950,6 +950,36 @@ public class PlaSceneReaderTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClassificationLabelsKeepTheSavedSystemAndItemTextAlongsideGuids(bool olderFrame)
+    {
+        var fixture = ElementReaderTests.ClassificationFixture(olderFrame: olderFrame);
+        using var scope = TempContainer("classified.pln", fixture.File);
+        var original = PlaSceneReader.Read(scope.Path).Document;
+        foreach (var scene in new[] { original, SceneJson.Read(SceneJson.Write(original)) })
+        {
+            Assert.Empty(scene.Validate());
+            var classified = Assert.Single(scene.Elements, e => e.SourceId == fixture.Classified.ToString("D"));
+            var set = Assert.Single(scene.PropertySets, s => s.Key == "archicad:classifications");
+            Assert.Contains(set.Id, classified.PropertySetIds);
+            Assert.Equal(4, set.Properties.Count);
+            var first = Assert.Single(set.Properties, p => p.Key == $"archicad:classification:{fixture.First:D}");
+            Assert.Equal(fixture.Leaf.ToString("D"), first.Value.Text);
+            var firstLabel = Assert.Single(set.Properties, p => p.Key == $"archicad:classification:{fixture.First:D}:label");
+            Assert.Equal("System А", firstLabel.Name);
+            Assert.Equal("B.1 — Деталь", firstLabel.Value.Text);
+            var second = Assert.Single(set.Properties, p => p.Key == $"archicad:classification:{fixture.Second:D}");
+            Assert.Equal(fixture.Other.ToString("D"), second.Value.Text);
+            var secondLabel = Assert.Single(set.Properties, p => p.Key == $"archicad:classification:{fixture.Second:D}:label");
+            Assert.Equal("System B", secondLabel.Name);
+            Assert.Equal("C", secondLabel.Value.Text);
+            var unclassified = Assert.Single(scene.Elements, e => e.SourceId == fixture.Unclassified.ToString("D"));
+            Assert.DoesNotContain(set.Id, unclassified.PropertySetIds);
+        }
+    }
+
+    [Theory]
     [InlineData(null, 0.5)]
     [InlineData("unlinked override", 0.125)]
     public void MapsApplicableUserPropertyValuesAndLeavesUndefinedValuesOut(string? fixtureError, double expectedLength)

@@ -36,6 +36,19 @@ public partial class ElementReaderTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DisposedWarmedDocumentRejectsClassificationRead(bool leaveOpen)
+    {
+        var stream = new MemoryStream(ClassificationFixture().File);
+        var document = PlaDocument.Open(stream, leaveOpen);
+        Assert.Equal(2, document.ReadElements().Count);
+        document.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => document.ReadClassificationSystems());
+        Assert.Throws<ObjectDisposedException>(() => document.ReadElements());
+    }
+
+    [Theory]
     [InlineData("missing child")]
     [InlineData("wrong parent")]
     [InlineData("truncated links")]

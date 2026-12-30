@@ -51,6 +51,9 @@ Consumers persist element identity using `SceneModel.Key` and `SceneElement.Sour
 The adapter uses `archicad:instance` for intrinsic properties. A saved user-defined group has the key
 `archicad:group:<guid>` and its definitions use `archicad:property:<guid>`. A classification in
 `archicad:classifications` uses `archicad:classification:<system-guid>` and carries the item GUID as text.
+A separate `archicad:classification:<system-guid>:label` property uses the saved system name and the item's
+identifier and name ("identifier — name", or whichever is present). If neither item label is available,
+only the GUID property is emitted.
 
 ## Diagnostics
 
