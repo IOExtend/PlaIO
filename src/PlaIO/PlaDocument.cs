@@ -357,8 +357,11 @@ public sealed class PlaDocument : IDisposable
     /// <summary>Reads saved classification systems in GUID order and their items in depth-first order.</summary>
     /// <remarks>Returns an empty list if the file has no supported classification catalog.</remarks>
     /// <exception cref="InvalidDataException">The class table, a recognized classification record or its tree is invalid.</exception>
-    public IReadOnlyList<PlaClassificationSystem> ReadClassificationSystems() =>
-        ClassificationSystemCache ??= ElementReader.ReadClassificationCatalog(this, ReadObjectClasses()).Systems;
+    public IReadOnlyList<PlaClassificationSystem> ReadClassificationSystems()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return ClassificationSystemCache ??= ElementReader.ReadClassificationCatalog(this, ReadObjectClasses()).Systems;
+    }
 
     /// <summary>Systems already validated while reading elements, so a later catalog read does not decode them again.</summary>
     internal IReadOnlyList<PlaClassificationSystem>? ClassificationSystemCache { get; set; }
