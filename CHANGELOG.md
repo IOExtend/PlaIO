@@ -6,6 +6,10 @@ API between minor releases.
 
 ## [Unreleased]
 
+### Added
+
+- Scene classification properties now include the saved system name and item identifier/name alongside the existing GUID values.
+
 ### Fixed
 
 - Sample circular grid paths using their saved phase and account for project-coordinate rounding; verify the rounded chord when the simple error bound is inconclusive, and refine sampling or omit paths only when necessary within the vertex limit.
