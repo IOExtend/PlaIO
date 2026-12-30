@@ -57,7 +57,9 @@ public static class PlaSceneReader
             return new PlaSceneResult { Document = scene, Diagnostics = diagnostics.AsReadOnly() };
         }
 
-        var properties = new PlaSceneProperties(document.ReadPropertyCatalog());
+        var classifications = elements.Any(element => element.Classifications is { Count: > 0 })
+            ? document.ReadClassificationSystems() : [];
+        var properties = new PlaSceneProperties(document.ReadPropertyCatalog(), classifications);
         var byGuid = new Dictionary<Guid, SceneElement>(elements.Count);
         foreach (var element in elements)
         {

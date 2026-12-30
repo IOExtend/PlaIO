@@ -4,25 +4,46 @@ using PlaIO.Model;
 
 namespace PlaIO.Scene;
 
-internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog)
+internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyList<PlaClassificationSystem> classifications)
 {
     private readonly Dictionary<Guid, string> groupNames = catalog.Groups.ToDictionary(group => group.Guid, group => group.Name);
     private readonly ILookup<Guid, PlaPropertyDefinition> available = catalog.Definitions
         .SelectMany(definition => definition.AvailableClassificationItemGuids.Select(item => (item, definition)))
         .ToLookup(pair => pair.item, pair => pair.definition);
 
+    private readonly Dictionary<PlaClassificationAssignment, (string SystemName, string Label)> classificationLabels = classifications
+        .SelectMany(system => system.Items.Select(item => (Assignment: new PlaClassificationAssignment(system.Guid, item.Guid),
+            SystemName: string.IsNullOrWhiteSpace(system.Name) ? $"Classification {system.Guid:D}" : system.Name,
+            Label: ItemLabel(item))))
+        .Where(entry => entry.Label.Length != 0)
+        .ToDictionary(entry => entry.Assignment, entry => (entry.SystemName, entry.Label));
+
+    private static string ItemLabel(PlaClassificationItem item) =>
+        string.IsNullOrWhiteSpace(item.Id) ? (string.IsNullOrWhiteSpace(item.Name) ? "" : item.Name)
+        : string.IsNullOrWhiteSpace(item.Name) ? item.Id : $"{item.Id} — {item.Name}";
+
     internal void Map(SceneDocument scene, PlaElement element, SceneElement mapped)
     {
         AddSet(scene, mapped, "archicad:instance", "Archicad element", NativeProperties(element));
         if (element.Classifications is not { Count: > 0 } assignments) return;
 
-        AddSet(scene, mapped, "archicad:classifications", "Archicad classifications", assignments.Select(assignment =>
+        var classificationProperties = assignments.Select(assignment =>
             new SceneProperty
             {
                 Key = $"archicad:classification:{assignment.SystemGuid:D}",
                 Name = $"Classification {assignment.SystemGuid:D}",
                 Value = SceneValue.FromText(assignment.ItemGuid.ToString("D")),
-            }).ToList());
+            }).ToList();
+        // Keep the existing GUID values and keys intact; add readable labels separately.
+        foreach (var assignment in assignments)
+            if (classificationLabels.TryGetValue(assignment, out var label))
+                classificationProperties.Add(new SceneProperty
+                {
+                    Key = $"archicad:classification:{assignment.SystemGuid:D}:label",
+                    Name = label.SystemName,
+                    Value = SceneValue.FromText(label.Label),
+                });
+        AddSet(scene, mapped, "archicad:classifications", "Archicad classifications", classificationProperties);
         var overrides = element.PropertyOverrides?.ToDictionary(entry => entry.DefinitionGuid);
         foreach (var group in assignments.SelectMany(assignment => available[assignment.ItemGuid])
             .DistinctBy(definition => definition.Guid).OrderBy(definition => definition.Guid)
