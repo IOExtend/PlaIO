@@ -4,19 +4,37 @@ using PlaIO.Model;
 
 namespace PlaIO.Scene;
 
-internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyList<PlaClassificationSystem> classifications)
+internal sealed class PlaSceneProperties(PlaPropertyCatalog catalog, IReadOnlyList<PlaClassificationSystem> classifications,
+    ISet<PlaClassificationAssignment> assigned)
 {
     private readonly Dictionary<Guid, string> groupNames = catalog.Groups.ToDictionary(group => group.Guid, group => group.Name);
     private readonly ILookup<Guid, PlaPropertyDefinition> available = catalog.Definitions
         .SelectMany(definition => definition.AvailableClassificationItemGuids.Select(item => (item, definition)))
         .ToLookup(pair => pair.item, pair => pair.definition);
 
-    private readonly Dictionary<PlaClassificationAssignment, (string SystemName, string Label)> classificationLabels = classifications
-        .SelectMany(system => system.Items.Select(item => (Assignment: new PlaClassificationAssignment(system.Guid, item.Guid),
-            SystemName: string.IsNullOrWhiteSpace(system.Name) ? $"Classification {system.Guid:D}" : system.Name,
-            Label: ItemLabel(item))))
-        .Where(entry => entry.Label.Length != 0)
-        .ToDictionary(entry => entry.Assignment, entry => (entry.SystemName, entry.Label));
+    // Format labels only for the item pairs that elements are assigned to, not the whole catalog.
+    private readonly Dictionary<PlaClassificationAssignment, (string SystemName, string Label)> classificationLabels =
+        BuildClassificationLabels(classifications, assigned);
+
+    private static Dictionary<PlaClassificationAssignment, (string SystemName, string Label)> BuildClassificationLabels(
+        IReadOnlyList<PlaClassificationSystem> classifications, ISet<PlaClassificationAssignment> assigned)
+    {
+        var labels = new Dictionary<PlaClassificationAssignment, (string SystemName, string Label)>();
+        if (assigned.Count == 0) return labels;
+        foreach (var system in classifications)
+        {
+            foreach (var item in system.Items)
+            {
+                var assignment = new PlaClassificationAssignment(system.Guid, item.Guid);
+                if (!assigned.Contains(assignment)) continue;
+                string label = ItemLabel(item);
+                if (label.Length == 0) continue;
+                string systemName = string.IsNullOrWhiteSpace(system.Name) ? $"Classification {system.Guid:D}" : system.Name;
+                labels[assignment] = (systemName, label);
+            }
+        }
+        return labels;
+    }
 
     private static string ItemLabel(PlaClassificationItem item) =>
         string.IsNullOrWhiteSpace(item.Id) ? (string.IsNullOrWhiteSpace(item.Name) ? "" : item.Name)

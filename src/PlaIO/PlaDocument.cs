@@ -358,7 +358,10 @@ public sealed class PlaDocument : IDisposable
     /// <remarks>Returns an empty list if the file has no supported classification catalog.</remarks>
     /// <exception cref="InvalidDataException">The class table, a recognized classification record or its tree is invalid.</exception>
     public IReadOnlyList<PlaClassificationSystem> ReadClassificationSystems() =>
-        ElementReader.ReadClassificationCatalog(this, ReadObjectClasses()).Systems;
+        ClassificationSystemCache ??= ElementReader.ReadClassificationCatalog(this, ReadObjectClasses()).Systems;
+
+    /// <summary>Systems already validated while reading elements, so a later catalog read does not decode them again.</summary>
+    internal IReadOnlyList<PlaClassificationSystem>? ClassificationSystemCache { get; set; }
 
     /// <summary>Reads saved user-defined property groups and definitions in GUID order.</summary>
     /// <remarks>Includes definitions that are unused by the recognized model elements.</remarks>
