@@ -19,8 +19,8 @@
 - Saved building material and composite references on basic or composite walls and slabs retain their native indices.
   When the corresponding catalog entry is readable, the scene also exposes its name and GUID, the building material's
   user-defined ID and normalized connection priority when available, or the composite's saved total thickness in metres.
-  An identified but unreadable composite that is actually referenced retains its raw index, without labels, and produces a
-  warning; an absent index or an unreferenced unreadable composite does not. This is attribute metadata, not a scene
+  An unreadable composite prevents labeling a referenced composite at its index or any referenced material or composite
+  sharing its GUID. The scene warns once and retains raw indices and geometry. Unrelated records do not trigger this warning. This is attribute metadata, not a scene
   rendering material or a per-skin geometric decomposition.
 - Verified Door placement adds reference point X and Y in project coordinates, directed distance along the
   host wall, and the nominal sill relative to project zero and the wall's home story when available.
