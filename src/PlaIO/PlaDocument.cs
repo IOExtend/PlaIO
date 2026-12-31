@@ -351,16 +351,16 @@ public sealed class PlaDocument : IDisposable
     public PlaMaterialCatalog ReadMaterialCatalog() => ElementReader.ReadMaterialCatalog(this, ReadObjectClasses());
 
     /// <summary>Reads the material catalog and identifies composite records whose definitions could not be decoded.</summary>
-    /// <param name="rejectedCompositeIndices">Distinct ascending project-local indices of encountered composite records
+    /// <param name="rejectedComposites">Distinct project-local index and GUID pairs, sorted by index then GUID, of encountered composite records
     /// whose class, name and positive index were recognized, but whose complete definition was unreadable.
-    /// This may include an index also present in the readable catalog. Missing or unidentified indices are not reported.</param>
+    /// Either identifier may also appear in the readable catalog. Missing or unidentified indices are not reported.</param>
     /// <returns>The same readable catalog as <see cref="ReadMaterialCatalog()"/>.</returns>
     /// <exception cref="InvalidDataException">The object class table is invalid or material attribute records conflict.</exception>
-    public PlaMaterialCatalog ReadMaterialCatalog(out IReadOnlyList<int> rejectedCompositeIndices)
+    public PlaMaterialCatalog ReadMaterialCatalog(out IReadOnlyList<(int Index, Guid Guid)> rejectedComposites)
     {
-        var rejected = new HashSet<int>();
+        var rejected = new HashSet<(int Index, Guid Guid)>();
         var catalog = ElementReader.ReadMaterialCatalog(this, ReadObjectClasses(), rejected);
-        rejectedCompositeIndices = rejected.Count == 0 ? [] : Array.AsReadOnly(rejected.Order().ToArray());
+        rejectedComposites = rejected.Count == 0 ? [] : Array.AsReadOnly(rejected.Order().ToArray());
         return catalog;
     }
 
