@@ -32,10 +32,12 @@ internal static partial class ElementReader
 
         // Rejection evidence only: a directory extent whose GUID is already readable elsewhere is still a
         // distinct record. Its payload is inspected here and never enters the catalog.
-        if (rejectedComposites is not null && inspected is not null && kinds.Count != 0)
-            foreach (var (record, block) in FindUninspectedAttributeBlocks(document, kinds, inspected))
+        // Only composite extents are scanned, so a malformed material extent cannot fail the composite evidence.
+        var compositeKinds = kinds.Where(k => k.Value == CompositeClass).ToDictionary(k => k.Key, k => k.Value);
+        if (rejectedComposites is not null && inspected is not null && compositeKinds.Count != 0)
+            foreach (var (record, block) in FindUninspectedAttributeBlocks(document, compositeKinds, inspected))
                 if (document.ReadDirectoryPayload(block) is { } payload)
-                    RecordUnreadableComposite(record.ObjectId, kinds[record.ClassNumber], payload);
+                    RecordUnreadableComposite(record.ObjectId, compositeKinds[record.ClassNumber], payload);
 
         return new PlaMaterialCatalog(materials.Values.OrderBy(m => m.Index).ToList().AsReadOnly(),
             composites.Values.OrderBy(c => c.Index).ToList().AsReadOnly());
@@ -44,7 +46,15 @@ internal static partial class ElementReader
         {
             if (type != CompositeClass || payload.Length < 16 || new Guid(payload.AsSpan(0, 16)) != type) return;
             var data = ReadNamedAttribute(payload, out string? name, out int index);
-            if (!data.IsEmpty && ReadComposite(id, index, name!, data) is null) rejectedComposites!.Add((index, id));
+            if (data.IsEmpty) return;
+            // A readable record is still reported when its GUID names a different catalog entry, so the scene
+            // can withhold that GUID's label. The catalog itself is not changed.
+            var composite = ReadComposite(id, index, name!, data);
+            if (composite is null || ConflictsWithCatalog(id, index)) rejectedComposites!.Add((index, id));
+
+            bool ConflictsWithCatalog(Guid guid, int compositeIndex) =>
+                materials.Values.Any(m => m.Guid == guid) ||
+                composites.Values.Any(c => c.Guid == guid && c.Index != compositeIndex);
         }
 
         void Add(Guid id, Guid type, byte[] payload)

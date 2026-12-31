@@ -105,16 +105,24 @@ public partial class ElementReaderTests
         }
     }
 
-    [Fact]
-    public void ReportsDirectoryOnlyCompositeWhoseGuidIsReadableAtAnotherIndex()
+    [Theory]
+    [InlineData((ushort)3, false)]
+    [InlineData((ushort)2, false)]
+    [InlineData((ushort)2, true)]
+    public void ReportsDirectoryOnlyCompositeWhoseGuidIsReadableAtAnotherIndex(ushort hiddenSkinCount, bool malformedMaterial)
     {
+        // A truncated (3) or readable (2) directory-only composite both name the indexed composite's GUID. With
+        // malformed, the directory-only material extent has an undecodable zero-mask payload and shares that GUID too.
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
         Guid sharedId = Guid.NewGuid(), materialId = Guid.NewGuid(), rootId = Guid.NewGuid();
         var readable = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(5, 2), ver: 1, kind: 7, guid: sharedId));
         var root = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[8], ver: 1, kind: 8, guid: rootId));
-        var hidden = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(8, 3), ver: 1, kind: 7, guid: sharedId));
-        var material = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[16], ver: 1, kind: 6, guid: materialId));
+        var hidden = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(8, hiddenSkinCount), ver: 1, kind: 7, guid: sharedId));
+        Guid materialGuid = malformedMaterial ? sharedId : materialId;
+        var material = malformedMaterial
+            ? Pad16(Synthetic.Block(PlaBlockMode.ZeroMask, new byte[4], ver: 1, unpacked: 100, kind: 6, guid: materialGuid))
+            : Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[16], ver: 1, kind: 6, guid: materialGuid));
         uint rootUnits = (uint)root.Length / 16, compositeUnits = (uint)hidden.Length / 16;
         uint materialPosition = rootUnits + compositeUnits, materialUnits = (uint)material.Length / 16;
         var header = new byte[40];
@@ -123,7 +131,7 @@ public partial class ElementReaderTests
         var directory = Pad16(Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(header,
             Synthetic.Record(new ObjectDirectoryRecord(8, 0, rootUnits, rootId)),
             Synthetic.Record(new ObjectDirectoryRecord(7, rootUnits, compositeUnits, sharedId)),
-            Synthetic.Record(new ObjectDirectoryRecord(6, materialPosition, materialUnits, materialId))),
+            Synthetic.Record(new ObjectDirectoryRecord(6, materialPosition, materialUnits, materialGuid))),
             ver: 1, kind: 0xFDEB));
         const ushort carrierKind = 9;
         int payloadLength = root.Length + hidden.Length;

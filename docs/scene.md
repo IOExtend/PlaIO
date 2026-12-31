@@ -66,7 +66,7 @@ only the GUID property is emitted.
 | Severity | Code | Meaning |
 |---|---|---|
 | Info | `container-only` | The container has no decoded model elements or grid axes. |
-| Warning | `material-catalog-unavailable` | A conflicting or unreadable material catalog, or an identified unreadable referenced composite, cannot enrich those references; raw indices and geometry are retained. |
+| Warning | `material-catalog-unavailable` | A conflicting or unreadable material catalog, or an identified unreadable or GUID-conflicting composite referenced by an element, cannot enrich those references; raw indices and geometry are retained. |
 | Info | `geometry-incomplete` | Reports how many decoded elements have no triangle mesh. |
 | Info | `grid-elevation-unavailable` | Reports grid axes omitted because their elevation relative to project zero is unavailable. |
 | Info | `grid-tessellation-unavailable` | Reports circular grid axes omitted because a path could not be sampled within the error and vertex limits. |
