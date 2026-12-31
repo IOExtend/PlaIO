@@ -414,13 +414,17 @@ public class PlaSceneReaderTests
     }
 
     [Theory]
-    [InlineData(2, "identical", false)]
-    [InlineData(2, "renamed", true)]
-    [InlineData(2, "thicker", true)]
-    [InlineData(1, "renamed", false)]
-    public void SceneChecksDirectoryOnlyCompositeCopies(ushort structure, string copy, bool affected)
+    [InlineData(2, "identical", false, false)]
+    [InlineData(2, "renamed", false, true)]
+    [InlineData(2, "thicker", false, true)]
+    [InlineData(1, "renamed", false, false)]
+    [InlineData(2, "undecodable", false, true)]
+    [InlineData(1, "undecodable", false, false)]
+    [InlineData(1, "undecodable", true, true)]
+    public void SceneChecksDirectoryOnlyCompositeCopies(ushort structure, string copy, bool sharesMaterialGuid, bool affected)
     {
-        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false, directoryCopy: copy);
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false,
+            directoryCopy: copy, copySharesMaterialGuid: sharesMaterialGuid);
         using var scope = TempContainer("copy.pln", fixture.File);
         using (var document = PlaDocument.Open(scope.Path))
         {
@@ -431,7 +435,13 @@ public class PlaSceneReaderTests
             Assert.Equal((5, "C", 0.2), (composite.Index, composite.Name, composite.TotalThickness));
             Assert.Equal((composite.Guid, composite.Name), (Assert.Single(original.Composites).Guid, original.Composites[0].Name));
             Assert.Equal(material, Assert.Single(original.BuildingMaterials));
-            (int, Guid)[] expected = copy == "identical" ? [] : [(5, composite.Guid)];
+            Guid shared = sharesMaterialGuid ? material.Guid : composite.Guid;
+            (int, Guid)[] expected = copy switch
+            {
+                "identical" => [],
+                "undecodable" => [(0, shared)],
+                _ => [(5, shared)],
+            };
             Assert.Equal(expected, rejected.ToArray());
         }
         var result = PlaSceneReader.Read(scope.Path);

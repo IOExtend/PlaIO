@@ -198,7 +198,7 @@ public partial class ElementReaderTests
         Assert.Equal(structure == 2 ? 5 : (int?)null, element.CompositeIndex);
     }
     internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate, bool truncatedComposite = false, bool validCompositeCopy = false,
-        bool? siblingSharesGuid = null, bool siblingFirst = false, string? directoryCopy = null)
+        bool? siblingSharesGuid = null, bool siblingFirst = false, string? directoryCopy = null, bool copySharesMaterialGuid = false)
     {
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
@@ -262,6 +262,7 @@ public partial class ElementReaderTests
         byte[] directoryOnly = [];
         if (directoryCopy is not null)
         {
+            Guid copyGuid = copySharesMaterialGuid ? materialGuid : compositeGuid;
             var copy = (byte[])composite.Clone();
             if (directoryCopy == "renamed")
                 BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(59), 'D');
@@ -270,8 +271,9 @@ public partial class ElementReaderTests
                 BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(61 + 35), 0.3);
                 BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(61 + 45 + 15), 0.3);
             }
-            directoryOnly = DirectoryOnlyComposite(compositeGuid,
-                Synthetic.Block(PlaBlockMode.Raw, copy, ver: 1, kind: 7, guid: compositeGuid));
+            directoryOnly = DirectoryOnlyComposite(copyGuid, directoryCopy == "undecodable"
+                ? Synthetic.Block(PlaBlockMode.ZeroMask, new byte[4], ver: 1, unpacked: 100, kind: 7, guid: copyGuid)
+                : Synthetic.Block(PlaBlockMode.Raw, copy, ver: 1, kind: 7, guid: copyGuid));
         }
 
         var file = Synthetic.Fdb(ClassTable((1, wall ? WallClass : SlabClass), (2, storyClass),

@@ -353,8 +353,10 @@ public sealed class PlaDocument : IDisposable
     /// <summary>Reads the material catalog and identifies composite records whose definitions could not be decoded.</summary>
     /// <param name="rejectedComposites">Distinct project-local index and GUID pairs, sorted by index then GUID, of encountered composite records
     /// whose class, name and positive index were recognized, but whose complete definition was unreadable, whose GUID
-    /// names a different catalog entry or whose definition differs from the listed composite with that GUID. Either
-    /// identifier may also appear in the readable catalog. Missing or unidentified indices are not reported.</param>
+    /// names a different catalog entry or whose definition differs from the listed composite with that GUID. A composite
+    /// found only through the file directory, whose GUID is already listed and whose payload cannot be decoded, is
+    /// reported with index 0. Either identifier may also appear in the readable catalog. Decoded records without a
+    /// recognized class, name and positive index are not reported.</param>
     /// <returns>The same readable catalog as <see cref="ReadMaterialCatalog()"/>.</returns>
     /// <exception cref="InvalidDataException">The object class table is invalid or material attribute records conflict.</exception>
     public PlaMaterialCatalog ReadMaterialCatalog(out IReadOnlyList<(int Index, Guid Guid)> rejectedComposites)

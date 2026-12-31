@@ -36,8 +36,21 @@ internal static partial class ElementReader
         var compositeKinds = kinds.Where(k => k.Value == CompositeClass).ToDictionary(k => k.Key, k => k.Value);
         if (rejectedComposites is not null && inspected is not null && compositeKinds.Count != 0)
             foreach (var (record, block) in FindUninspectedAttributeBlocks(document, compositeKinds, inspected))
-                if (document.ReadDirectoryPayload(block) is { } payload)
+            {
+                byte[]? payload;
+                try
+                {
+                    payload = document.ReadDirectoryPayload(block);
+                }
+                catch (InvalidDataException)
+                {
+                    // An undecodable copy casts doubt on its own GUID only; its index cannot be read.
+                    rejectedComposites.Add((0, record.ObjectId));
+                    continue;
+                }
+                if (payload is not null)
                     RecordUnreadableComposite(record.ObjectId, compositeKinds[record.ClassNumber], payload);
+            }
 
         return new PlaMaterialCatalog(materials.Values.OrderBy(m => m.Index).ToList().AsReadOnly(),
             composites.Values.OrderBy(c => c.Index).ToList().AsReadOnly());
