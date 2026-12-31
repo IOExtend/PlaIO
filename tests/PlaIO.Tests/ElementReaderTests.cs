@@ -8,10 +8,13 @@ namespace PlaIO.Tests;
 public partial class ElementReaderTests
 {
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    public void ReadsMaterialCatalogIncludingPhysicalDirectoryEntries(bool hidden, bool validRoot)
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    public void ReadsMaterialCatalogIncludingPhysicalDirectoryEntries(bool hidden, bool validRoot, bool truncated)
     {
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
@@ -27,7 +30,7 @@ public partial class ElementReaderTests
         var compositeBody = composite.AsSpan(61);
         BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[6..], 12);
         BinaryPrimitives.WriteDoubleLittleEndian(compositeBody[35..], 0.2);
-        BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[43..], 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[43..], truncated ? (ushort)3 : (ushort)2);
         for (int i = 0; i < 2; i++)
         {
             var skin = compositeBody[(45 + 23 * i)..];
@@ -66,9 +69,14 @@ public partial class ElementReaderTests
 
         using (document)
         {
-            var catalog = document.ReadMaterialCatalog();
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            var original = document.ReadMaterialCatalog();
+            Assert.Equal(original.BuildingMaterials.ToArray(), catalog.BuildingMaterials.ToArray());
+            Assert.Equal(original.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray(),
+                catalog.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray());
+            Assert.Equal(truncated && validRoot ? new[] { 5 } : Array.Empty<int>(), rejected);
             Assert.Equal(new PlaBuildingMaterial(materialId, 8, "M", "X", 750), Assert.Single(catalog.BuildingMaterials));
-            if (!validRoot)
+            if (!validRoot || truncated)
                 Assert.Empty(catalog.Composites);
             else
             {
@@ -116,7 +124,7 @@ public partial class ElementReaderTests
         Assert.Equal(structure == 1 ? 8 : (int?)null, element.BuildingMaterialIndex);
         Assert.Equal(structure == 2 ? 5 : (int?)null, element.CompositeIndex);
     }
-    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate)
+    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate, bool truncatedComposite = false, bool validCompositeCopy = false)
     {
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
@@ -153,11 +161,18 @@ public partial class ElementReaderTests
         var c = composite.AsSpan(61);
         BinaryPrimitives.WriteUInt16LittleEndian(c[6..], 12);
         BinaryPrimitives.WriteDoubleLittleEndian(c[35..], 0.2);
-        BinaryPrimitives.WriteUInt16LittleEndian(c[43..], 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[43..], truncatedComposite ? (ushort)2 : (ushort)1);
         new byte[] { 5, 1, 17, 0, 0, 0, 1, 0 }.CopyTo(c[45..]);
         BinaryPrimitives.WriteUInt16LittleEndian(c[(45 + 8)..], 5);
         c[45 + 14] = 1;
         BinaryPrimitives.WriteDoubleLittleEndian(c[(45 + 15)..], 0.2);
+
+        byte[]? validCopy = null;
+        if (validCompositeCopy)
+        {
+            validCopy = (byte[])composite.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(validCopy.AsSpan(61 + 43), 1);
+        }
 
         var file = Synthetic.Fdb(ClassTable((1, wall ? WallClass : SlabClass), (2, storyClass),
                 (6, materialClass), (7, compositeClass)),
@@ -166,6 +181,7 @@ public partial class ElementReaderTests
             Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: structure == 1 ? attribute : Guid.NewGuid()),
             Synthetic.Block(PlaBlockMode.Raw, composite, ver: 1, kind: 7, guid: structure == 2 ? attribute : Guid.NewGuid()),
             duplicate ? Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: Guid.NewGuid()) : [],
+            validCopy is not null ? Synthetic.Block(PlaBlockMode.Raw, validCopy, ver: 1, kind: 7, guid: Guid.NewGuid()) : [],
             Pool(pool));
         return (file, id, attribute);
 

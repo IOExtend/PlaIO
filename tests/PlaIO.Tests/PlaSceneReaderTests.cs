@@ -340,6 +340,7 @@ public class PlaSceneReaderTests
         {
             Assert.DoesNotContain(key + "-name", properties.Keys);
             Assert.DoesNotContain(key + "-guid", properties.Keys);
+            Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
             return;
         }
         Assert.Equal(SceneValue.FromText(structure == 1 ? "M" : "C"), properties[key + "-name"]);
@@ -351,6 +352,54 @@ public class PlaSceneReaderTests
         }
         else
             Assert.Equal((0.2, SceneUnits.Metre), (properties[key + "-total-thickness"].Number, properties[key + "-total-thickness"].Unit));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SceneWarnsWhenReferencedCompositeSkinRowsAreTruncated(bool validCopy)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, 2, matching: true, duplicate: false,
+            truncatedComposite: true, validCompositeCopy: validCopy);
+        using var scope = TempContainer("truncated.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            Assert.Equal(new[] { 5 }, rejected);
+            if (validCopy)
+                Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+            else
+                Assert.Empty(catalog.Composites);
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.Equal(5, properties["archicad:composite-index"].Integer);
+        Assert.DoesNotContain("archicad:composite-name", properties.Keys);
+        Assert.DoesNotContain("archicad:composite-guid", properties.Keys);
+        Assert.DoesNotContain("archicad:composite-total-thickness", properties.Keys);
+        var warning = Assert.Single(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        Assert.Equal(SceneSeverity.Warning, warning.Severity);
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void SceneDoesNotWarnForAnUnreferencedTruncatedComposite(ushort structure, bool matching)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, matching, duplicate: false,
+            truncatedComposite: true);
+        using var scope = TempContainer("unreferenced.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        if (structure == 1)
+            Assert.Equal(SceneValue.FromText("M"), properties["archicad:building-material-name"]);
+        else
+            Assert.DoesNotContain("archicad:composite-name", properties.Keys);
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
     }
 
     [Fact]
