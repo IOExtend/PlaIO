@@ -105,6 +105,71 @@ public partial class ElementReaderTests
         }
     }
 
+    [Fact]
+    public void ReportsDirectoryOnlyCompositeWhoseGuidIsReadableAtAnotherIndex()
+    {
+        Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
+        Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
+        Guid sharedId = Guid.NewGuid(), materialId = Guid.NewGuid(), rootId = Guid.NewGuid();
+        var readable = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(5, 2), ver: 1, kind: 7, guid: sharedId));
+        var root = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[8], ver: 1, kind: 8, guid: rootId));
+        var hidden = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(8, 3), ver: 1, kind: 7, guid: sharedId));
+        var material = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[16], ver: 1, kind: 6, guid: materialId));
+        uint rootUnits = (uint)root.Length / 16, compositeUnits = (uint)hidden.Length / 16;
+        uint materialPosition = rootUnits + compositeUnits, materialUnits = (uint)material.Length / 16;
+        var header = new byte[40];
+        BinaryPrimitives.WriteUInt64LittleEndian(header, materialPosition + materialUnits);
+        new Guid("90b1e208-3b15-45e1-854c-23f5368b97cc").TryWriteBytes(header.AsSpan(24));
+        var directory = Pad16(Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(header,
+            Synthetic.Record(new ObjectDirectoryRecord(8, 0, rootUnits, rootId)),
+            Synthetic.Record(new ObjectDirectoryRecord(7, rootUnits, compositeUnits, sharedId)),
+            Synthetic.Record(new ObjectDirectoryRecord(6, materialPosition, materialUnits, materialId))),
+            ver: 1, kind: 0xFDEB));
+        const ushort carrierKind = 9;
+        int payloadLength = root.Length + hidden.Length;
+        int carrierHeader = Synthetic.Block(PlaBlockMode.Raw, new byte[payloadLength], kind: carrierKind).Length - payloadLength;
+        var carrier = Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(new byte[16 - carrierHeader], root, hidden),
+            kind: carrierKind);
+        // The directory origin is verified through the material extent, which directly follows the carrier.
+        using var document = Open(Pad16(ClassTable((6, materialClass), (7, compositeClass))), readable, directory,
+            carrier, material);
+
+        var catalog = document.ReadMaterialCatalog(out var rejected);
+        Assert.Equal(new[] { (8, sharedId) }, rejected.ToArray());
+        Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+        Assert.Empty(catalog.BuildingMaterials);
+
+        static byte[] Pad16(byte[] block)
+        {
+            Array.Resize(ref block, (block.Length + 15) & ~15);
+            return block;
+        }
+        static byte[] SharedComposite(int index, ushort skinCount)
+        {
+            const int length = 45 + 2 * 23;
+            var data = new byte[61 + length];
+            new Guid("c7ecb629-3cf3-4c9c-a222-11082672e04b").TryWriteBytes(data);
+            new byte[] { 0x83, 0, 3, 0, 0, 0, 1, 0 }.CopyTo(data, 47);
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(55), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(59), 'C');
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(61), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(63), index);
+            var body = data.AsSpan(61);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[6..], 12);
+            BinaryPrimitives.WriteDoubleLittleEndian(body[35..], 0.2);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[43..], skinCount);
+            for (int i = 0; i < 2; i++)
+            {
+                var skin = body[(45 + 23 * i)..];
+                new byte[] { 5, 1, 17, 0, 0, 0, 1, 0 }.CopyTo(skin);
+                BinaryPrimitives.WriteUInt16LittleEndian(skin[8..], 8);
+                skin[14] = i == 0 ? (byte)5 : (byte)1;
+                BinaryPrimitives.WriteDoubleLittleEndian(skin[15..], i == 0 ? 0.025 : 0.175);
+            }
+            return data;
+        }
+    }
+
     [Theory]
     [InlineData(true, 1)]
     [InlineData(true, 2)]

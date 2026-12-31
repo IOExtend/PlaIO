@@ -13,8 +13,11 @@ internal static partial class ElementReader
         var materials = new Dictionary<int, PlaBuildingMaterial>();
         var composites = new Dictionary<int, PlaComposite>();
         var seen = new HashSet<Guid>();
+        // Physical blocks already read through the block index, so a directory extent is not counted twice.
+        var inspected = rejectedComposites is null ? null : new HashSet<long>();
         foreach (var block in document.Blocks)
         {
+            if (inspected is not null && block.Tag == "BL" && kinds.ContainsKey(block.Kind)) inspected.Add(block.Offset);
             if (block.Tag != "BL" || block.Version != 1 || block.Guid is not { } id || id == Guid.Empty ||
                 !kinds.TryGetValue(block.Kind, out Guid type)) continue;
             var payload = block.Mode == PlaBlockMode.Lz ? document.ReadStandalonePayload(block) :
@@ -27,8 +30,22 @@ internal static partial class ElementReader
                 if (document.ReadDirectoryPayload(block) is { } payload)
                     Add(record.ObjectId, kinds[record.ClassNumber], payload);
 
+        // Rejection evidence only: a directory extent whose GUID is already readable elsewhere is still a
+        // distinct record. Its payload is inspected here and never enters the catalog.
+        if (rejectedComposites is not null && inspected is not null && kinds.Count != 0)
+            foreach (var (record, block) in FindUninspectedAttributeBlocks(document, kinds, inspected))
+                if (document.ReadDirectoryPayload(block) is { } payload)
+                    RecordUnreadableComposite(record.ObjectId, kinds[record.ClassNumber], payload);
+
         return new PlaMaterialCatalog(materials.Values.OrderBy(m => m.Index).ToList().AsReadOnly(),
             composites.Values.OrderBy(c => c.Index).ToList().AsReadOnly());
+
+        void RecordUnreadableComposite(Guid id, Guid type, byte[] payload)
+        {
+            if (type != CompositeClass || payload.Length < 16 || new Guid(payload.AsSpan(0, 16)) != type) return;
+            var data = ReadNamedAttribute(payload, out string? name, out int index);
+            if (!data.IsEmpty && ReadComposite(id, index, name!, data) is null) rejectedComposites!.Add((index, id));
+        }
 
         void Add(Guid id, Guid type, byte[] payload)
         {
