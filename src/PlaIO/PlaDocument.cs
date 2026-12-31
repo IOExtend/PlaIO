@@ -350,6 +350,21 @@ public sealed class PlaDocument : IDisposable
     /// <exception cref="InvalidDataException">The object class table is invalid or material attribute records conflict.</exception>
     public PlaMaterialCatalog ReadMaterialCatalog() => ElementReader.ReadMaterialCatalog(this, ReadObjectClasses());
 
+    /// <summary>Reads the material catalog and identifies composite records whose definitions could not be decoded.</summary>
+    /// <param name="rejectedCompositeIndices">Distinct ascending project-local indices of encountered composite records
+    /// whose class, name and positive index were recognized, but whose complete definition was unreadable.
+    /// This may include an index also present in the readable catalog. Missing or unidentified indices are not reported.</param>
+    /// <returns>The same readable catalog as <see cref="ReadMaterialCatalog()"/>.</returns>
+    /// <exception cref="InvalidDataException">The object class table is invalid or material attribute records conflict.</exception>
+    public PlaMaterialCatalog ReadMaterialCatalog(out IReadOnlyList<int> rejectedCompositeIndices)
+    {
+        var rejected = new HashSet<int>();
+        var catalog = ElementReader.ReadMaterialCatalog(this, ReadObjectClasses(), rejected);
+        rejectedCompositeIndices = rejected.Count == 0 ? [] : Array.AsReadOnly(rejected.Order().ToArray());
+        return catalog;
+    }
+
+
     /// <summary>Reads the saved complex profile definitions in ascending project-local index order.</summary>
     /// <exception cref="InvalidDataException">The class table is invalid or profile attribute records conflict.</exception>
     public IReadOnlyList<PlaProfileAttribute> ReadProfileCatalog() => ElementReader.ReadProfileCatalog(this, ReadObjectClasses());
