@@ -414,6 +414,38 @@ public class PlaSceneReaderTests
     }
 
     [Theory]
+    [InlineData(2, "identical", false)]
+    [InlineData(2, "renamed", true)]
+    [InlineData(2, "thicker", true)]
+    [InlineData(1, "renamed", false)]
+    public void SceneChecksDirectoryOnlyCompositeCopies(ushort structure, string copy, bool affected)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false, directoryCopy: copy);
+        using var scope = TempContainer("copy.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var original = document.ReadMaterialCatalog();
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            var composite = Assert.Single(catalog.Composites);
+            var material = Assert.Single(catalog.BuildingMaterials);
+            Assert.Equal((5, "C", 0.2), (composite.Index, composite.Name, composite.TotalThickness));
+            Assert.Equal((composite.Guid, composite.Name), (Assert.Single(original.Composites).Guid, original.Composites[0].Name));
+            Assert.Equal(material, Assert.Single(original.BuildingMaterials));
+            (int, Guid)[] expected = copy == "identical" ? [] : [(5, composite.Guid)];
+            Assert.Equal(expected, rejected.ToArray());
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        string key = structure == 2 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.Equal(!affected, properties.ContainsKey(key + "-name"));
+        Assert.Equal(!affected, properties.ContainsKey(key + "-guid"));
+        Assert.Equal(affected ? 1 : 0, result.Diagnostics.Count(d => d.Code == "material-catalog-unavailable"));
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
     [InlineData(1, true)]
     [InlineData(2, false)]
     public void SceneDoesNotWarnForAnUnreferencedTruncatedComposite(ushort structure, bool matching)

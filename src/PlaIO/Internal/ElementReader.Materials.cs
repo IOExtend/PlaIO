@@ -47,14 +47,12 @@ internal static partial class ElementReader
             if (type != CompositeClass || payload.Length < 16 || new Guid(payload.AsSpan(0, 16)) != type) return;
             var data = ReadNamedAttribute(payload, out string? name, out int index);
             if (data.IsEmpty) return;
-            // A readable record is still reported when its GUID names a different catalog entry, so the scene
-            // can withhold that GUID's label. The catalog itself is not changed.
+            // A readable record is still reported when its GUID names a different catalog entry or definition,
+            // so the scene can withhold that GUID's label. The catalog itself is not changed.
             var composite = ReadComposite(id, index, name!, data);
-            if (composite is null || ConflictsWithCatalog(id, index)) rejectedComposites!.Add((index, id));
-
-            bool ConflictsWithCatalog(Guid guid, int compositeIndex) =>
-                materials.Values.Any(m => m.Guid == guid) ||
-                composites.Values.Any(c => c.Guid == guid && c.Index != compositeIndex);
+            if (composite is null || materials.Values.Any(m => m.Guid == id) ||
+                composites.Values.Any(c => c.Guid == id && !SameComposite(c, composite)))
+                rejectedComposites!.Add((index, id));
         }
 
         void Add(Guid id, Guid type, byte[] payload)
@@ -89,11 +87,7 @@ internal static partial class ElementReader
                 }
                 if (!composites.TryAdd(index, composite))
                 {
-                    var prior = composites[index];
-                    if ((prior.Guid, prior.Name, prior.TotalThickness) != (composite.Guid, composite.Name, composite.TotalThickness) ||
-                        !prior.Skins.SequenceEqual(composite.Skins) ||
-                        (prior.UseWith is null) != (composite.UseWith is null) ||
-                        !(prior.UseWith ?? []).SequenceEqual(composite.UseWith ?? []))
+                    if (!SameComposite(composites[index], composite))
                         throw new InvalidDataException($"Composite {index} has conflicting records.");
                     return;
                 }
@@ -101,6 +95,12 @@ internal static partial class ElementReader
             if (!seen.Add(id)) throw new InvalidDataException($"Material attribute {id:D} has conflicting indices or classes.");
         }
     }
+
+    private static bool SameComposite(PlaComposite a, PlaComposite b) =>
+        (a.Guid, a.Index, a.Name, a.TotalThickness) == (b.Guid, b.Index, b.Name, b.TotalThickness) &&
+        a.Skins.SequenceEqual(b.Skins) &&
+        (a.UseWith is null) == (b.UseWith is null) &&
+        (a.UseWith ?? []).SequenceEqual(b.UseWith ?? []);
 
     private static ReadOnlySpan<byte> ReadNamedAttribute(ReadOnlySpan<byte> payload, out string? name, out int index,
         int frame = 47)

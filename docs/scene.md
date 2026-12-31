@@ -20,8 +20,9 @@
   When the corresponding catalog entry is readable, the scene also exposes its name and GUID, the building material's
   user-defined ID and normalized connection priority when available, or the composite's saved total thickness in metres.
   An unreadable composite prevents labeling a referenced composite at its index or any referenced material or composite
-  sharing its GUID. The scene warns once and retains raw indices and geometry. Unrelated records do not trigger this warning. This is attribute metadata, not a scene
-  rendering material or a per-skin geometric decomposition.
+  sharing its GUID. So does a second record of a composite that disagrees with the listed definition. The scene warns once
+  and retains raw indices and geometry. Unrelated records do not trigger this warning. This is attribute metadata, not a
+  scene rendering material or a per-skin geometric decomposition.
 - Verified Door placement adds reference point X and Y in project coordinates, directed distance along the
   host wall, and the nominal sill relative to project zero and the wall's home story when available.
 - Verified Door instance tables supply the saved GDL wall-hole width and height.
