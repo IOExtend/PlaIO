@@ -66,7 +66,24 @@ public static class PlaSceneReader
         {
             try
             {
-                materials = document.ReadMaterialCatalog();
+                materials = document.ReadMaterialCatalog(out var rejectedCompositeIndices);
+                if (rejectedCompositeIndices.Count != 0)
+                {
+                    var rejected = rejectedCompositeIndices.ToHashSet();
+                    var affected = elements.Where(element => element.CompositeIndex is int index && rejected.Contains(index))
+                        .Select(element => element.CompositeIndex!.Value).ToHashSet();
+                    if (affected.Count != 0)
+                    {
+                        // A second readable copy does not establish the intended definition when an
+                        // encountered record at the same index could not be decoded.
+                        materials = materials with
+                        {
+                            Composites = materials.Composites.Where(composite => !affected.Contains(composite.Index)).ToArray(),
+                        };
+                        diagnostics.Add(new(SceneSeverity.Warning, "material-catalog-unavailable",
+                            FormattableString.Invariant($"Saved composite definitions for {affected.Count} referenced indices could not be read; their raw indices and geometry are retained.")));
+                    }
+                }
             }
             catch (InvalidDataException)
             {
