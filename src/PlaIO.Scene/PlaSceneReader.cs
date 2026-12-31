@@ -66,22 +66,25 @@ public static class PlaSceneReader
         {
             try
             {
-                materials = document.ReadMaterialCatalog(out var rejectedCompositeIndices);
-                if (rejectedCompositeIndices.Count != 0)
+                materials = document.ReadMaterialCatalog(out var rejected);
+                if (rejected.Count != 0)
                 {
-                    var rejected = rejectedCompositeIndices.ToHashSet();
-                    var affected = elements.Where(element => element.CompositeIndex is int index && rejected.Contains(index))
-                        .Select(element => element.CompositeIndex!.Value).ToHashSet();
-                    if (affected.Count != 0)
+                    // Composite indices are local to their catalog, but GUIDs span both attribute classes.
+                    var indices = rejected.Select(record => record.Index).ToHashSet();
+                    var guids = rejected.Select(record => record.Guid).ToHashSet();
+                    indices.UnionWith(materials.Composites.Where(c => guids.Contains(c.Guid)).Select(c => c.Index));
+                    var materialIndices = materials.BuildingMaterials.Where(m => guids.Contains(m.Guid))
+                        .Select(m => m.Index).ToHashSet();
+                    if (elements.Any(e => (e.CompositeIndex is int c && indices.Contains(c)) ||
+                        (e.BuildingMaterialIndex is int m && materialIndices.Contains(m))))
                     {
-                        // A second readable copy does not establish the intended definition when an
-                        // encountered record at the same index could not be decoded.
                         materials = materials with
                         {
-                            Composites = materials.Composites.Where(composite => !affected.Contains(composite.Index)).ToArray(),
+                            Composites = materials.Composites.Where(c => !indices.Contains(c.Index)).ToArray(),
+                            BuildingMaterials = materials.BuildingMaterials.Where(m => !materialIndices.Contains(m.Index)).ToArray(),
                         };
                         diagnostics.Add(new(SceneSeverity.Warning, "material-catalog-unavailable",
-                            FormattableString.Invariant($"Saved composite definitions for {affected.Count} referenced indices could not be read; their raw indices and geometry are retained.")));
+                            "A referenced attribute shares an index or GUID with an unreadable composite; raw indices and geometry are retained."));
                     }
                 }
             }
