@@ -5,7 +5,8 @@ namespace PlaIO.Internal;
 
 internal static partial class ElementReader
 {
-    internal static PlaMaterialCatalog ReadMaterialCatalog(PlaDocument document, IReadOnlyList<PlaObjectClass> classes)
+    internal static PlaMaterialCatalog ReadMaterialCatalog(PlaDocument document, IReadOnlyList<PlaObjectClass> classes,
+        HashSet<int>? rejectedCompositeIndices = null)
     {
         var kinds = classes.Where(c => c.Guid == BuildingMaterialClass || c.Guid == CompositeClass)
             .ToDictionary(c => c.Number, c => c.Guid);
@@ -52,7 +53,13 @@ internal static partial class ElementReader
             }
             else
             {
-                if (ReadComposite(id, index, name!, data) is not { } composite) return;
+                if (ReadComposite(id, index, name!, data) is not { } composite)
+                {
+                    // A verified class, name and positive index identify this record even when its
+                    // skins cannot be decoded. Keep that evidence separate from the readable catalog.
+                    rejectedCompositeIndices?.Add(index);
+                    return;
+                }
                 if (!composites.TryAdd(index, composite))
                 {
                     var prior = composites[index];
