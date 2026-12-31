@@ -365,7 +365,7 @@ public class PlaSceneReaderTests
         using (var document = PlaDocument.Open(scope.Path))
         {
             var catalog = document.ReadMaterialCatalog(out var rejected);
-            Assert.Equal(new[] { 5 }, rejected);
+            Assert.Equal((5, fixture.Attribute), Assert.Single(rejected));
             if (validCopy)
                 Assert.Equal(5, Assert.Single(catalog.Composites).Index);
             else
@@ -379,6 +379,36 @@ public class PlaSceneReaderTests
         Assert.DoesNotContain("archicad:composite-total-thickness", properties.Keys);
         var warning = Assert.Single(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
         Assert.Equal(SceneSeverity.Warning, warning.Severity);
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
+    [InlineData(2, true, false)]
+    [InlineData(2, true, true)]
+    [InlineData(2, false, false)]
+    [InlineData(1, true, false)]
+    [InlineData(1, false, true)]
+    public void SceneChecksRejectedCompositeGuidAcrossIndicesAndClasses(ushort structure, bool shared, bool first)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false,
+            siblingSharesGuid: shared, siblingFirst: first);
+        using var scope = TempContainer("sibling.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var catalog = document.ReadMaterialCatalog();
+            Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+            Assert.Equal(5, Assert.Single(catalog.BuildingMaterials).Index);
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        string key = structure == 2 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.Equal(!shared, properties.ContainsKey(key + "-name"));
+        Assert.Equal(!shared, properties.ContainsKey(key + "-guid"));
+        if (structure == 2)
+            Assert.Equal(!shared, properties.ContainsKey(key + "-total-thickness"));
+        Assert.Equal(shared ? 1 : 0, result.Diagnostics.Count(d => d.Code == "material-catalog-unavailable"));
         Assert.Single(result.Document.Instances);
         Assert.Empty(result.Document.Validate());
     }

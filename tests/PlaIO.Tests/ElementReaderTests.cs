@@ -74,7 +74,7 @@ public partial class ElementReaderTests
             Assert.Equal(original.BuildingMaterials.ToArray(), catalog.BuildingMaterials.ToArray());
             Assert.Equal(original.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray(),
                 catalog.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray());
-            Assert.Equal(truncated && validRoot ? new[] { 5 } : Array.Empty<int>(), rejected);
+            Assert.Equal(truncated && validRoot ? new[] { (5, compositeId) } : Array.Empty<(int, Guid)>(), rejected);
             Assert.Equal(new PlaBuildingMaterial(materialId, 8, "M", "X", 750), Assert.Single(catalog.BuildingMaterials));
             if (!validRoot || truncated)
                 Assert.Empty(catalog.Composites);
@@ -124,7 +124,8 @@ public partial class ElementReaderTests
         Assert.Equal(structure == 1 ? 8 : (int?)null, element.BuildingMaterialIndex);
         Assert.Equal(structure == 2 ? 5 : (int?)null, element.CompositeIndex);
     }
-    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate, bool truncatedComposite = false, bool validCompositeCopy = false)
+    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate, bool truncatedComposite = false, bool validCompositeCopy = false,
+        bool? siblingSharesGuid = null, bool siblingFirst = false)
     {
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
@@ -174,12 +175,23 @@ public partial class ElementReaderTests
             BinaryPrimitives.WriteUInt16LittleEndian(validCopy.AsSpan(61 + 43), 1);
         }
 
+        byte[] sibling = [];
+        if (siblingSharesGuid is bool shared)
+        {
+            var truncated = (byte[])composite.Clone();
+            BinaryPrimitives.WriteInt32LittleEndian(truncated.AsSpan(63), 8);
+            BinaryPrimitives.WriteUInt16LittleEndian(truncated.AsSpan(61 + 43), 2);
+            sibling = Synthetic.Block(PlaBlockMode.Raw, truncated, ver: 1, kind: 7, guid: shared ? attribute : Guid.NewGuid());
+        }
+
         var file = Synthetic.Fdb(ClassTable((1, wall ? WallClass : SlabClass), (2, storyClass),
                 (6, materialClass), (7, compositeClass)),
             OwnedDirectory(false, Guid.Empty, paragraphs, new ObjectDirectoryRecord(1, 0, paragraphs, id)),
             Synthetic.Block(PlaBlockMode.Raw, StoryTable(storyClass), ver: 1, kind: 2),
+            siblingFirst ? sibling : [],
             Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: structure == 1 ? attribute : Guid.NewGuid()),
             Synthetic.Block(PlaBlockMode.Raw, composite, ver: 1, kind: 7, guid: structure == 2 ? attribute : Guid.NewGuid()),
+            siblingFirst ? [] : sibling,
             duplicate ? Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: Guid.NewGuid()) : [],
             validCopy is not null ? Synthetic.Block(PlaBlockMode.Raw, validCopy, ver: 1, kind: 7, guid: Guid.NewGuid()) : [],
             Pool(pool));
