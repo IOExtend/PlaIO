@@ -19,7 +19,9 @@
 - Saved building material and composite references on basic or composite walls and slabs retain their native indices.
   When the corresponding catalog entry is readable, the scene also exposes its name and GUID, the building material's
   user-defined ID and normalized connection priority when available, or the composite's saved total thickness in metres.
-  This is attribute metadata, not a scene rendering material or a per-skin geometric decomposition.
+  An identified but unreadable composite that is actually referenced retains its raw index, without labels, and produces a
+  warning; an absent index or an unreferenced unreadable composite does not. This is attribute metadata, not a scene
+  rendering material or a per-skin geometric decomposition.
 - Verified Door placement adds reference point X and Y in project coordinates, directed distance along the
   host wall, and the nominal sill relative to project zero and the wall's home story when available.
 - Verified Door instance tables supply the saved GDL wall-hole width and height.
@@ -64,7 +66,7 @@ only the GUID property is emitted.
 | Severity | Code | Meaning |
 |---|---|---|
 | Info | `container-only` | The container has no decoded model elements or grid axes. |
-| Warning | `material-catalog-unavailable` | A conflicting or unreadable material catalog cannot enrich references; raw indices and geometry are retained. |
+| Warning | `material-catalog-unavailable` | A conflicting or unreadable material catalog, or an identified unreadable referenced composite, cannot enrich those references; raw indices and geometry are retained. |
 | Info | `geometry-incomplete` | Reports how many decoded elements have no triangle mesh. |
 | Info | `grid-elevation-unavailable` | Reports grid axes omitted because their elevation relative to project zero is unavailable. |
 | Info | `grid-tessellation-unavailable` | Reports circular grid axes omitted because a path could not be sampled within the error and vertex limits. |
