@@ -8,10 +8,13 @@ namespace PlaIO.Tests;
 public partial class ElementReaderTests
 {
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    public void ReadsMaterialCatalogIncludingPhysicalDirectoryEntries(bool hidden, bool validRoot)
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    public void ReadsMaterialCatalogIncludingPhysicalDirectoryEntries(bool hidden, bool validRoot, bool truncated)
     {
         Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
         Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
@@ -27,7 +30,7 @@ public partial class ElementReaderTests
         var compositeBody = composite.AsSpan(61);
         BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[6..], 12);
         BinaryPrimitives.WriteDoubleLittleEndian(compositeBody[35..], 0.2);
-        BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[43..], 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(compositeBody[43..], truncated ? (ushort)3 : (ushort)2);
         for (int i = 0; i < 2; i++)
         {
             var skin = compositeBody[(45 + 23 * i)..];
@@ -66,9 +69,14 @@ public partial class ElementReaderTests
 
         using (document)
         {
-            var catalog = document.ReadMaterialCatalog();
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            var original = document.ReadMaterialCatalog();
+            Assert.Equal(original.BuildingMaterials.ToArray(), catalog.BuildingMaterials.ToArray());
+            Assert.Equal(original.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray(),
+                catalog.Composites.Select(c => (c.Guid, c.Index, c.Name)).ToArray());
+            Assert.Equal(truncated && validRoot ? new[] { (5, compositeId) } : Array.Empty<(int, Guid)>(), rejected);
             Assert.Equal(new PlaBuildingMaterial(materialId, 8, "M", "X", 750), Assert.Single(catalog.BuildingMaterials));
-            if (!validRoot)
+            if (!validRoot || truncated)
                 Assert.Empty(catalog.Composites);
             else
             {
@@ -98,6 +106,79 @@ public partial class ElementReaderTests
     }
 
     [Theory]
+    [InlineData((ushort)3, false)]
+    [InlineData((ushort)2, false)]
+    [InlineData((ushort)2, true)]
+    public void ReportsDirectoryOnlyCompositeWhoseGuidIsReadableAtAnotherIndex(ushort hiddenSkinCount, bool malformedMaterial)
+    {
+        // A truncated (3) or readable (2) directory-only composite both name the indexed composite's GUID. With
+        // malformed, the directory-only material extent has an undecodable zero-mask payload and shares that GUID too.
+        Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
+        Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
+        Guid sharedId = Guid.NewGuid(), materialId = Guid.NewGuid(), rootId = Guid.NewGuid();
+        var readable = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(5, 2), ver: 1, kind: 7, guid: sharedId));
+        var root = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[8], ver: 1, kind: 8, guid: rootId));
+        var hidden = Pad16(Synthetic.Block(PlaBlockMode.Raw, SharedComposite(8, hiddenSkinCount), ver: 1, kind: 7, guid: sharedId));
+        Guid materialGuid = malformedMaterial ? sharedId : materialId;
+        var material = malformedMaterial
+            ? Pad16(Synthetic.Block(PlaBlockMode.ZeroMask, new byte[4], ver: 1, unpacked: 100, kind: 6, guid: materialGuid))
+            : Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[16], ver: 1, kind: 6, guid: materialGuid));
+        uint rootUnits = (uint)root.Length / 16, compositeUnits = (uint)hidden.Length / 16;
+        uint materialPosition = rootUnits + compositeUnits, materialUnits = (uint)material.Length / 16;
+        var header = new byte[40];
+        BinaryPrimitives.WriteUInt64LittleEndian(header, materialPosition + materialUnits);
+        new Guid("90b1e208-3b15-45e1-854c-23f5368b97cc").TryWriteBytes(header.AsSpan(24));
+        var directory = Pad16(Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(header,
+            Synthetic.Record(new ObjectDirectoryRecord(8, 0, rootUnits, rootId)),
+            Synthetic.Record(new ObjectDirectoryRecord(7, rootUnits, compositeUnits, sharedId)),
+            Synthetic.Record(new ObjectDirectoryRecord(6, materialPosition, materialUnits, materialGuid))),
+            ver: 1, kind: 0xFDEB));
+        const ushort carrierKind = 9;
+        int payloadLength = root.Length + hidden.Length;
+        int carrierHeader = Synthetic.Block(PlaBlockMode.Raw, new byte[payloadLength], kind: carrierKind).Length - payloadLength;
+        var carrier = Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(new byte[16 - carrierHeader], root, hidden),
+            kind: carrierKind);
+        // The directory origin is verified through the material extent, which directly follows the carrier.
+        using var document = Open(Pad16(ClassTable((6, materialClass), (7, compositeClass))), readable, directory,
+            carrier, material);
+
+        var catalog = document.ReadMaterialCatalog(out var rejected);
+        Assert.Equal(new[] { (8, sharedId) }, rejected.ToArray());
+        Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+        Assert.Empty(catalog.BuildingMaterials);
+
+        static byte[] Pad16(byte[] block)
+        {
+            Array.Resize(ref block, (block.Length + 15) & ~15);
+            return block;
+        }
+        static byte[] SharedComposite(int index, ushort skinCount)
+        {
+            const int length = 45 + 2 * 23;
+            var data = new byte[61 + length];
+            new Guid("c7ecb629-3cf3-4c9c-a222-11082672e04b").TryWriteBytes(data);
+            new byte[] { 0x83, 0, 3, 0, 0, 0, 1, 0 }.CopyTo(data, 47);
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(55), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(59), 'C');
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(61), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(63), index);
+            var body = data.AsSpan(61);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[6..], 12);
+            BinaryPrimitives.WriteDoubleLittleEndian(body[35..], 0.2);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[43..], skinCount);
+            for (int i = 0; i < 2; i++)
+            {
+                var skin = body[(45 + 23 * i)..];
+                new byte[] { 5, 1, 17, 0, 0, 0, 1, 0 }.CopyTo(skin);
+                BinaryPrimitives.WriteUInt16LittleEndian(skin[8..], 8);
+                skin[14] = i == 0 ? (byte)5 : (byte)1;
+                BinaryPrimitives.WriteDoubleLittleEndian(skin[15..], i == 0 ? 0.025 : 0.175);
+            }
+            return data;
+        }
+    }
+
+    [Theory]
     [InlineData(true, 1)]
     [InlineData(true, 2)]
     [InlineData(false, 1)]
@@ -116,6 +197,142 @@ public partial class ElementReaderTests
         Assert.Equal(structure == 1 ? 8 : (int?)null, element.BuildingMaterialIndex);
         Assert.Equal(structure == 2 ? 5 : (int?)null, element.CompositeIndex);
     }
+    internal static (byte[] File, Guid Element, Guid Attribute) MaterialSceneFixture(bool wall, ushort structure, bool matching, bool duplicate, bool truncatedComposite = false, bool validCompositeCopy = false,
+        bool? siblingSharesGuid = null, bool siblingFirst = false, string? directoryCopy = null, bool copySharesMaterialGuid = false)
+    {
+        Guid materialClass = new("2b0c5e9b-605e-4b8f-aaae-cc166f03bee5");
+        Guid compositeClass = new("c7ecb629-3cf3-4c9c-a222-11082672e04b");
+        Guid storyClass = new("2fa7b8cb-ee33-48d6-8daa-8a3fe02bddea");
+        Guid id = Guid.NewGuid(), attribute = Guid.NewGuid();
+        var body = wall ? WallWithPlanes(8, -3.75) : RectangularSlab(true);
+        var settings = body.AsSpan(wall ? 209 : 191);
+        int typeOffset = wall ? 225 : 83;
+        BinaryPrimitives.WriteUInt16LittleEndian(settings[typeOffset..], structure);
+        // Deliberately use the same index in the two catalogs: an index is scoped by attribute kind.
+        BinaryPrimitives.WriteInt32LittleEndian(settings[(typeOffset - 10)..], 5);
+        BinaryPrimitives.WriteUInt16LittleEndian(settings[(typeOffset + 4)..], 5);
+        if (!wall)
+        {
+            const int outlineOffset = 191 + 166;
+            const int alternateOffset = 191 + 270;
+            int polygonSize = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(alternateOffset + 4));
+            body.AsSpan(alternateOffset, polygonSize).CopyTo(body.AsSpan(outlineOffset));
+            int edgeOffset = outlineOffset + polygonSize;
+            Array.Resize(ref body, edgeOffset + 16 + 4 * 27);
+            WriteSlabEdges(body.AsSpan(edgeOffset), 4, -1);
+            body = WithGeometryRelations(body);
+        }
+        byte[] block = Synthetic.Block(PlaBlockMode.Raw, body, ver: 1, guid: id, extra: 1, kind: 1);
+        byte[] pool = new byte[Math.Max(1024, (block.Length + 15) / 16 * 16)];
+        block.CopyTo(pool, 0);
+        uint paragraphs = (uint)pool.Length / 16;
+
+        var material = Named(materialClass, 'M', matching || structure != 1 ? 5 : 8, 47);
+        BinaryPrimitives.WriteUInt32LittleEndian(material.AsSpan(61 + 37), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(material.AsSpan(61 + 41), 'X');
+        BinaryPrimitives.WriteUInt32LittleEndian(material.AsSpan(61 + 43), 5508);
+        var composite = Named(compositeClass, 'C', matching || structure != 2 ? 5 : 8, 45 + 23);
+        var c = composite.AsSpan(61);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[6..], 12);
+        BinaryPrimitives.WriteDoubleLittleEndian(c[35..], 0.2);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[43..], truncatedComposite ? (ushort)2 : (ushort)1);
+        new byte[] { 5, 1, 17, 0, 0, 0, 1, 0 }.CopyTo(c[45..]);
+        BinaryPrimitives.WriteUInt16LittleEndian(c[(45 + 8)..], 5);
+        c[45 + 14] = 1;
+        BinaryPrimitives.WriteDoubleLittleEndian(c[(45 + 15)..], 0.2);
+
+        byte[]? validCopy = null;
+        if (validCompositeCopy)
+        {
+            validCopy = (byte[])composite.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(validCopy.AsSpan(61 + 43), 1);
+        }
+
+        byte[] sibling = [];
+        if (siblingSharesGuid is bool shared)
+        {
+            var truncated = (byte[])composite.Clone();
+            BinaryPrimitives.WriteInt32LittleEndian(truncated.AsSpan(63), 8);
+            BinaryPrimitives.WriteUInt16LittleEndian(truncated.AsSpan(61 + 43), 2);
+            sibling = Synthetic.Block(PlaBlockMode.Raw, truncated, ver: 1, kind: 7, guid: shared ? attribute : Guid.NewGuid());
+        }
+
+        Guid materialGuid = structure == 1 ? attribute : Guid.NewGuid();
+        Guid compositeGuid = structure == 2 ? attribute : Guid.NewGuid();
+        byte[] directoryOnly = [];
+        if (directoryCopy is not null)
+        {
+            Guid copyGuid = copySharesMaterialGuid ? materialGuid : compositeGuid;
+            var copy = (byte[])composite.Clone();
+            if (directoryCopy == "renamed")
+                BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(59), 'D');
+            if (directoryCopy == "thicker")
+            {
+                BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(61 + 35), 0.3);
+                BinaryPrimitives.WriteDoubleLittleEndian(copy.AsSpan(61 + 45 + 15), 0.3);
+            }
+            directoryOnly = DirectoryOnlyComposite(copyGuid, directoryCopy == "undecodable"
+                ? Synthetic.Block(PlaBlockMode.ZeroMask, new byte[4], ver: 1, unpacked: 100, kind: 7, guid: copyGuid)
+                : Synthetic.Block(PlaBlockMode.Raw, copy, ver: 1, kind: 7, guid: copyGuid));
+        }
+
+        var file = Synthetic.Fdb(ClassTable((1, wall ? WallClass : SlabClass), (2, storyClass),
+                (6, materialClass), (7, compositeClass)),
+            OwnedDirectory(false, Guid.Empty, paragraphs, new ObjectDirectoryRecord(1, 0, paragraphs, id)),
+            Synthetic.Block(PlaBlockMode.Raw, StoryTable(storyClass), ver: 1, kind: 2),
+            siblingFirst ? sibling : [],
+            Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: materialGuid),
+            Synthetic.Block(PlaBlockMode.Raw, composite, ver: 1, kind: 7, guid: compositeGuid),
+            directoryOnly,
+            siblingFirst ? [] : sibling,
+            duplicate ? Synthetic.Block(PlaBlockMode.Raw, material, ver: 1, kind: 6, guid: Guid.NewGuid()) : [],
+            validCopy is not null ? Synthetic.Block(PlaBlockMode.Raw, validCopy, ver: 1, kind: 7, guid: Guid.NewGuid()) : [],
+            Pool(pool));
+        return (file, id, attribute);
+
+        static byte[] Named(Guid type, char name, int index, int length)
+        {
+            var data = new byte[61 + length];
+            type.TryWriteBytes(data);
+            new byte[] { 0x83, 0, 3, 0, 0, 0, 1, 0 }.CopyTo(data, 47);
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(55), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(59), name);
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(61), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(63), index);
+            return data;
+        }
+    }
+
+    // A file directory listing a composite extent that the block index does not contain. The trailing anchor block,
+    // which the directory also lists, verifies its origin.
+    private static byte[] DirectoryOnlyComposite(Guid id, byte[] composite)
+    {
+        Guid rootId = Guid.NewGuid(), anchorId = Guid.NewGuid();
+        var root = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[8], ver: 1, kind: 8, guid: rootId));
+        var anchor = Pad16(Synthetic.Block(PlaBlockMode.Raw, new byte[8], ver: 1, kind: 8, guid: anchorId));
+        composite = Pad16(composite);
+        uint rootUnits = (uint)root.Length / 16, units = (uint)composite.Length / 16, anchorUnits = (uint)anchor.Length / 16;
+        var header = new byte[40];
+        BinaryPrimitives.WriteUInt64LittleEndian(header, rootUnits + units + anchorUnits);
+        new Guid("90b1e208-3b15-45e1-854c-23f5368b97cc").TryWriteBytes(header.AsSpan(24));
+        var directory = Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(header,
+            Synthetic.Record(new ObjectDirectoryRecord(8, 0, rootUnits, rootId)),
+            Synthetic.Record(new ObjectDirectoryRecord(7, rootUnits, units, id)),
+            Synthetic.Record(new ObjectDirectoryRecord(8, rootUnits + units, anchorUnits, anchorId))), ver: 1, kind: 0xFDEB);
+        const ushort carrierKind = 9;
+        int payloadLength = root.Length + composite.Length;
+        int carrierHeader = Synthetic.Block(PlaBlockMode.Raw, new byte[payloadLength], kind: carrierKind).Length - payloadLength;
+        var carrier = Synthetic.Block(PlaBlockMode.Raw, Synthetic.Concat(new byte[16 - carrierHeader], root, composite),
+            kind: carrierKind);
+        return Synthetic.Concat(directory, carrier, anchor);
+
+        static byte[] Pad16(byte[] block)
+        {
+            Array.Resize(ref block, (block.Length + 15) & ~15);
+            return block;
+        }
+    }
+
     private static readonly Guid WallClass = new("4f654582-33af-4e52-abfc-c35d46765ec4");
     private static readonly Guid BeamClass = new("a5c2d285-5a7c-4a68-9554-9eda9d4556ca");
     private static readonly Guid ObjectClass = new("dbefcec3-1bbf-4867-b8b3-c4f7c859df61");

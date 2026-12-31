@@ -5,15 +5,19 @@ namespace PlaIO.Internal;
 
 internal static partial class ElementReader
 {
-    internal static PlaMaterialCatalog ReadMaterialCatalog(PlaDocument document, IReadOnlyList<PlaObjectClass> classes)
+    internal static PlaMaterialCatalog ReadMaterialCatalog(PlaDocument document, IReadOnlyList<PlaObjectClass> classes,
+        HashSet<(int Index, Guid Guid)>? rejectedComposites = null)
     {
         var kinds = classes.Where(c => c.Guid == BuildingMaterialClass || c.Guid == CompositeClass)
             .ToDictionary(c => c.Number, c => c.Guid);
         var materials = new Dictionary<int, PlaBuildingMaterial>();
         var composites = new Dictionary<int, PlaComposite>();
         var seen = new HashSet<Guid>();
+        // Physical blocks already read through the block index, so a directory extent is not counted twice.
+        var inspected = rejectedComposites is null ? null : new HashSet<long>();
         foreach (var block in document.Blocks)
         {
+            if (inspected is not null && block.Tag == "BL" && kinds.ContainsKey(block.Kind)) inspected.Add(block.Offset);
             if (block.Tag != "BL" || block.Version != 1 || block.Guid is not { } id || id == Guid.Empty ||
                 !kinds.TryGetValue(block.Kind, out Guid type)) continue;
             var payload = block.Mode == PlaBlockMode.Lz ? document.ReadStandalonePayload(block) :
@@ -26,8 +30,43 @@ internal static partial class ElementReader
                 if (document.ReadDirectoryPayload(block) is { } payload)
                     Add(record.ObjectId, kinds[record.ClassNumber], payload);
 
+        // Rejection evidence only: a directory extent whose GUID is already readable elsewhere is still a
+        // distinct record. Its payload is inspected here and never enters the catalog.
+        // Only composite extents are scanned, so a malformed material extent cannot fail the composite evidence.
+        var compositeKinds = kinds.Where(k => k.Value == CompositeClass).ToDictionary(k => k.Key, k => k.Value);
+        if (rejectedComposites is not null && inspected is not null && compositeKinds.Count != 0)
+            foreach (var (record, block) in FindUninspectedAttributeBlocks(document, compositeKinds, inspected))
+            {
+                byte[]? payload;
+                try
+                {
+                    payload = document.ReadDirectoryPayload(block);
+                }
+                catch (InvalidDataException)
+                {
+                    // An undecodable copy casts doubt on its own GUID only; its index cannot be read.
+                    rejectedComposites.Add((0, record.ObjectId));
+                    continue;
+                }
+                if (payload is not null)
+                    RecordUnreadableComposite(record.ObjectId, compositeKinds[record.ClassNumber], payload);
+            }
+
         return new PlaMaterialCatalog(materials.Values.OrderBy(m => m.Index).ToList().AsReadOnly(),
             composites.Values.OrderBy(c => c.Index).ToList().AsReadOnly());
+
+        void RecordUnreadableComposite(Guid id, Guid type, byte[] payload)
+        {
+            if (type != CompositeClass || payload.Length < 16 || new Guid(payload.AsSpan(0, 16)) != type) return;
+            var data = ReadNamedAttribute(payload, out string? name, out int index);
+            if (data.IsEmpty) return;
+            // A readable record is still reported when its GUID names a different catalog entry or definition,
+            // so the scene can withhold that GUID's label. The catalog itself is not changed.
+            var composite = ReadComposite(id, index, name!, data);
+            if (composite is null || materials.Values.Any(m => m.Guid == id) ||
+                composites.Values.Any(c => c.Guid == id && !SameComposite(c, composite)))
+                rejectedComposites!.Add((index, id));
+        }
 
         void Add(Guid id, Guid type, byte[] payload)
         {
@@ -52,14 +91,16 @@ internal static partial class ElementReader
             }
             else
             {
-                if (ReadComposite(id, index, name!, data) is not { } composite) return;
+                if (ReadComposite(id, index, name!, data) is not { } composite)
+                {
+                    // A verified class, name and positive index identify this record even when its
+                    // skins cannot be decoded. Keep that evidence separate from the readable catalog.
+                    rejectedComposites?.Add((index, id));
+                    return;
+                }
                 if (!composites.TryAdd(index, composite))
                 {
-                    var prior = composites[index];
-                    if ((prior.Guid, prior.Name, prior.TotalThickness) != (composite.Guid, composite.Name, composite.TotalThickness) ||
-                        !prior.Skins.SequenceEqual(composite.Skins) ||
-                        (prior.UseWith is null) != (composite.UseWith is null) ||
-                        !(prior.UseWith ?? []).SequenceEqual(composite.UseWith ?? []))
+                    if (!SameComposite(composites[index], composite))
                         throw new InvalidDataException($"Composite {index} has conflicting records.");
                     return;
                 }
@@ -67,6 +108,12 @@ internal static partial class ElementReader
             if (!seen.Add(id)) throw new InvalidDataException($"Material attribute {id:D} has conflicting indices or classes.");
         }
     }
+
+    private static bool SameComposite(PlaComposite a, PlaComposite b) =>
+        (a.Guid, a.Index, a.Name, a.TotalThickness) == (b.Guid, b.Index, b.Name, b.TotalThickness) &&
+        a.Skins.SequenceEqual(b.Skins) &&
+        (a.UseWith is null) == (b.UseWith is null) &&
+        (a.UseWith ?? []).SequenceEqual(b.UseWith ?? []);
 
     private static ReadOnlySpan<byte> ReadNamedAttribute(ReadOnlySpan<byte> payload, out string? name, out int index,
         int frame = 47)

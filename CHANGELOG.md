@@ -8,6 +8,8 @@ API between minor releases.
 
 ### Added
 
+- Scene properties resolve building material and composite names and saved GUIDs from their existing wall and slab references, including material IDs and connection priorities or composite thickness where available.
+
 - Scene classification properties now include the saved system name and item identifier/name alongside the existing GUID values.
 
 ### Fixed

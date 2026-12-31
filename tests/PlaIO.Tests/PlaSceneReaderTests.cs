@@ -315,6 +315,179 @@ public class PlaSceneReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(true, 1, true)]
+    [InlineData(true, 2, true)]
+    [InlineData(false, 1, true)]
+    [InlineData(false, 2, true)]
+    [InlineData(true, 1, false)]
+    [InlineData(false, 2, false)]
+    public void SceneResolvesSavedMaterialOrCompositeWithoutGuessing(bool wall, ushort structure, bool matching)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(wall, structure, matching, duplicate: false);
+        using var scope = TempContainer("materials.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var scene = SceneJson.Read(SceneJson.Write(result.Document));
+        Assert.Empty(scene.Validate());
+        if (!wall)
+            Assert.Single(scene.Instances);
+        var properties = NativeProperties(scene, fixture.Element);
+        string key = structure == 1 ? "archicad:building-material" : "archicad:composite";
+        string other = structure == 1 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.DoesNotContain(other + "-name", properties.Keys);
+        if (!matching)
+        {
+            Assert.DoesNotContain(key + "-name", properties.Keys);
+            Assert.DoesNotContain(key + "-guid", properties.Keys);
+            Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+            return;
+        }
+        Assert.Equal(SceneValue.FromText(structure == 1 ? "M" : "C"), properties[key + "-name"]);
+        Assert.Equal(SceneValue.FromText(fixture.Attribute.ToString("D")), properties[key + "-guid"]);
+        if (structure == 1)
+        {
+            Assert.Equal(SceneValue.FromText("X"), properties[key + "-id"]);
+            Assert.Equal(750, properties[key + "-connection-priority"].Integer);
+        }
+        else
+            Assert.Equal((0.2, SceneUnits.Metre), (properties[key + "-total-thickness"].Number, properties[key + "-total-thickness"].Unit));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SceneWarnsWhenReferencedCompositeSkinRowsAreTruncated(bool validCopy)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, 2, matching: true, duplicate: false,
+            truncatedComposite: true, validCompositeCopy: validCopy);
+        using var scope = TempContainer("truncated.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            Assert.Equal((5, fixture.Attribute), Assert.Single(rejected));
+            if (validCopy)
+                Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+            else
+                Assert.Empty(catalog.Composites);
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.Equal(5, properties["archicad:composite-index"].Integer);
+        Assert.DoesNotContain("archicad:composite-name", properties.Keys);
+        Assert.DoesNotContain("archicad:composite-guid", properties.Keys);
+        Assert.DoesNotContain("archicad:composite-total-thickness", properties.Keys);
+        var warning = Assert.Single(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        Assert.Equal(SceneSeverity.Warning, warning.Severity);
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
+    [InlineData(2, true, false)]
+    [InlineData(2, true, true)]
+    [InlineData(2, false, false)]
+    [InlineData(1, true, false)]
+    [InlineData(1, false, true)]
+    public void SceneChecksRejectedCompositeGuidAcrossIndicesAndClasses(ushort structure, bool shared, bool first)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false,
+            siblingSharesGuid: shared, siblingFirst: first);
+        using var scope = TempContainer("sibling.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var catalog = document.ReadMaterialCatalog();
+            Assert.Equal(5, Assert.Single(catalog.Composites).Index);
+            Assert.Equal(5, Assert.Single(catalog.BuildingMaterials).Index);
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        string key = structure == 2 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.Equal(!shared, properties.ContainsKey(key + "-name"));
+        Assert.Equal(!shared, properties.ContainsKey(key + "-guid"));
+        if (structure == 2)
+            Assert.Equal(!shared, properties.ContainsKey(key + "-total-thickness"));
+        Assert.Equal(shared ? 1 : 0, result.Diagnostics.Count(d => d.Code == "material-catalog-unavailable"));
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
+    [InlineData(2, "identical", false, false)]
+    [InlineData(2, "renamed", false, true)]
+    [InlineData(2, "thicker", false, true)]
+    [InlineData(1, "renamed", false, false)]
+    [InlineData(2, "undecodable", false, true)]
+    [InlineData(1, "undecodable", false, false)]
+    [InlineData(1, "undecodable", true, true)]
+    public void SceneChecksDirectoryOnlyCompositeCopies(ushort structure, string copy, bool sharesMaterialGuid, bool affected)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, true, false,
+            directoryCopy: copy, copySharesMaterialGuid: sharesMaterialGuid);
+        using var scope = TempContainer("copy.pln", fixture.File);
+        using (var document = PlaDocument.Open(scope.Path))
+        {
+            var original = document.ReadMaterialCatalog();
+            var catalog = document.ReadMaterialCatalog(out var rejected);
+            var composite = Assert.Single(catalog.Composites);
+            var material = Assert.Single(catalog.BuildingMaterials);
+            Assert.Equal((5, "C", 0.2), (composite.Index, composite.Name, composite.TotalThickness));
+            Assert.Equal((composite.Guid, composite.Name), (Assert.Single(original.Composites).Guid, original.Composites[0].Name));
+            Assert.Equal(material, Assert.Single(original.BuildingMaterials));
+            Guid shared = sharesMaterialGuid ? material.Guid : composite.Guid;
+            (int, Guid)[] expected = copy switch
+            {
+                "identical" => [],
+                "undecodable" => [(0, shared)],
+                _ => [(5, shared)],
+            };
+            Assert.Equal(expected, rejected.ToArray());
+        }
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        string key = structure == 2 ? "archicad:composite" : "archicad:building-material";
+        Assert.Equal(5, properties[key + "-index"].Integer);
+        Assert.Equal(!affected, properties.ContainsKey(key + "-name"));
+        Assert.Equal(!affected, properties.ContainsKey(key + "-guid"));
+        Assert.Equal(affected ? 1 : 0, result.Diagnostics.Count(d => d.Code == "material-catalog-unavailable"));
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void SceneDoesNotWarnForAnUnreferencedTruncatedComposite(ushort structure, bool matching)
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, structure, matching, duplicate: false,
+            truncatedComposite: true);
+        using var scope = TempContainer("unreferenced.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        if (structure == 1)
+            Assert.Equal(SceneValue.FromText("M"), properties["archicad:building-material-name"]);
+        else
+            Assert.DoesNotContain("archicad:composite-name", properties.Keys);
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
+    [Fact]
+    public void SceneKeepsRawReferencesWhenMaterialCatalogIsConflicting()
+    {
+        var fixture = ElementReaderTests.MaterialSceneFixture(false, 1, matching: true, duplicate: true);
+        using var scope = TempContainer("ambiguous.pln", fixture.File);
+        var result = PlaSceneReader.Read(scope.Path);
+        var properties = NativeProperties(result.Document, fixture.Element);
+        Assert.Equal(5, properties["archicad:building-material-index"].Integer);
+        Assert.DoesNotContain("archicad:building-material-name", properties.Keys);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "material-catalog-unavailable");
+        Assert.Single(result.Document.Instances);
+        Assert.Empty(result.Document.Validate());
+    }
+
     private static Dictionary<string, SceneValue> NativeProperties(SceneDocument scene, Guid sourceId)
     {
         var element = Assert.Single(scene.Elements, element => element.SourceId == sourceId.ToString("D"));
